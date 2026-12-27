@@ -28,6 +28,7 @@
       <button type="button" class="sk-btn" id="btn-serial" data-sketch="button" data-accent="var(--purple)" data-icon="terminal" aria-pressed="false" aria-controls="serial-panel"><span class="label">串口控制台</span></button>
       <button type="button" class="sk-btn" id="btn-scale" data-sketch="button" data-accent="var(--teal)" data-icon="scale"><span class="label">缩放：适应</span></button>
       <button type="button" class="sk-btn" id="btn-ai" data-sketch="button" data-accent="var(--purple)" data-icon="sparkle" aria-pressed="false" aria-controls="ai-panel"><span class="label">AI 设置</span></button>
+      <button type="button" class="sk-btn" id="btn-files" data-sketch="button" data-accent="var(--green)" data-icon="disk" aria-pressed="false" aria-controls="files-panel"><span class="label">文件与硬盘</span></button>
       <button type="button" class="sk-btn touch-only" id="btn-osk" data-sketch="button" data-accent="var(--pink)" data-icon="keyboard"><span class="label">屏幕键盘</span></button>
     </div>
 
@@ -100,6 +101,27 @@
         <button type="submit" class="sk-btn small" id="serial-send" data-sketch="button" data-accent="var(--green)"><span class="label">发送</span></button>
       </form>
       <p class="hint">这里打的字只送给串口 ttyS0，不会进入图形界面。串口上同样运行着一个 sksh。</p>
+    </section>
+
+    <section class="card files-panel" id="files-panel" hidden aria-label="文件与硬盘" data-sketch="box" data-seed="files-panel">
+      <div class="serial-head">
+        <h2>文件与硬盘 <small id="disk-summary">硬盘内容保存在这个浏览器里</small></h2>
+        <div class="serial-actions">
+          <button type="button" class="sk-btn small" id="files-pick" data-sketch="button" data-accent="var(--green)"><span class="label">传文件进去……</span></button>
+        </div>
+      </div>
+      <p class="files-tip">把电脑上的文件<b>拖到这个网页的任何地方</b>，它就会出现在 SketchOS 的“下载”文件夹里（每个最大 16 MB）。
+        反过来，在 SketchOS 的文件管理器里右键一个文件，选“存到我的电脑”。</p>
+      <ul class="ai-activity" id="files-activity" aria-live="polite"></ul>
+      <div class="disk-actions">
+        <button type="button" class="sk-btn small" id="disk-export" data-sketch="button" data-accent="var(--blue)"><span class="label">备份硬盘</span></button>
+        <button type="button" class="sk-btn small" id="disk-import" data-sketch="button" data-accent="var(--orange)"><span class="label">恢复备份……</span></button>
+        <button type="button" class="sk-btn small" id="disk-reset" data-sketch="button" data-accent="var(--red)"><span class="label">恢复出厂</span></button>
+        <span class="hint" id="disk-status" role="status"></span>
+      </div>
+      <input type="file" id="files-input" multiple hidden>
+      <input type="file" id="disk-input" accept=".gz,.img" hidden>
+      <p class="hint">家目录 <code>/root</code> 里的文件和系统设置都在这块 32 MB 的虚拟硬盘上，刷新网页、重启之后还在；清除浏览器数据会把它一起删掉，重要的东西请备份。</p>
     </section>
 
     <section class="card ai-panel" id="ai-panel" hidden aria-label="AI 设置" data-sketch="box" data-seed="ai-panel">
@@ -207,10 +229,12 @@
     <ul class="tips">
       <li><b>点一下屏幕</b>，键盘输入才会发给 SketchOS；点屏幕外面，或者同时按下再松开 <kbd>Ctrl</kbd>+<kbd>Alt</kbd>，就把键盘还给网页。</li>
       <li><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>T</kbd> 打开终端，<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>A</kbd> 打开 AI 助手（先在「AI 设置」里填好 API 密钥）。</li>
+      <li>把窗口拖到屏幕边缘可以<b>分屏</b>（键盘：<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+方向键）；<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>D</kbd> 显示桌面；<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>S</kbd> 打开开始菜单，直接打字就能搜索应用。</li>
+      <li>在桌面上点右键，可以换成<b>黑板粉笔</b>主题；更多选项在“系统设置”里。</li>
       <li><b>串口控制台</b>就是这台电脑的第一个串口 ttyS0，上面也跑着 sksh，适合敲命令、看启动日志；在 <code>sinit</code> 出问题、图形界面起不来时尤其有用。</li>
       <li><b>全屏</b>时，Chrome / Edge 会把 <kbd>Esc</kbd>、<kbd>Ctrl</kbd>+<kbd>W</kbd> 这些快捷键也交给 SketchOS；长按 <kbd>Esc</kbd> 退出全屏。</li>
       <li><b>截图</b>保存的是虚拟显卡里的原始画面（PNG）。</li>
-      <li>浏览器里的模拟比真机慢 10～50 倍，开机要等一会儿。系统完全运行在内存里：刷新页面或者重启，所有改动都会消失。</li>
+      <li>浏览器里的模拟比真机慢 10～50 倍，开机要等一会儿。家目录 <code>/root</code> 保存在浏览器里的虚拟硬盘上，刷新、重启都不会丢；其它地方的改动在内存里，重启就恢复原样。</li>
       <li>手机 / 平板上：点按 = 鼠标左键，按住拖动 = 拖动，长按 = 右键；「屏幕键盘」按钮可以弹出输入法。</li>
       <li>想看看纯文字界面？在网址后面加上 <code>?append=sketch.nogui</code>。</li>
     </ul>
@@ -224,6 +248,7 @@
 
 <script src="js/rough.js"></script>
 <script src="js/terminal.js"></script>
+<script src="js/disk.js"></script>
 <script src="js/ai-bridge.js"></script>
 <script src="js/diagram.js"></script>
 <script src="js/app.js"></script>

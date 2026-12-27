@@ -179,6 +179,7 @@ static void __attribute__((noreturn)) pid1_main(void)
 
     con_init();
     con_banner(host, tz, boot_cs);
+    disk_setup();
 
     if (sig_setup() < 0)
         sinit_report("无法接收信号：只能定期检查子进程，关机信号将不起作用");

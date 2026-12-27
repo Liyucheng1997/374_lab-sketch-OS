@@ -11,23 +11,23 @@
     const LAYERS = [
         {
             id: "apps", color: "var(--yellow)", title: "图形应用", sub: "每个应用是一个独立进程",
-            chips: ["skterm 终端", "skfiles 文件", "sknote 记事本", "skpaint 画板", "skmon 监视器", "skclock 时钟", "skabout 关于"],
+            chips: ["skterm 终端", "skfiles 文件", "sknote 记事本", "skpaint 画板", "skmon 监视器", "skclock 时钟", "skmusic 音乐", "skcalc 计算器", "skmine 扫雷", "sk2048", "skset 设置", "skabout 关于"],
         },
         {
             id: "user", color: "var(--blue)", title: "系统程序（我们自己写的）", sub: "用户态 · 静态链接 musl libc",
-            chips: ["sinit 1 号进程", "sksh 命令行", "skbox 工具箱", "sketchd 显示服务器 + 窗口管理器", "libsketch 手绘图形库"],
+            chips: ["sinit 1 号进程", "sksh 命令行", "skbox 工具箱", "sketchd 显示服务器 + 窗口管理器", "skaid AI 服务", "libsketch 手绘图形库"],
         },
         {
             id: "kernel", color: "var(--green)", title: "Linux 6.12 内核（原版，未修改）", sub: "内核态 · 只是自己裁剪了配置",
-            chips: ["进程调度", "虚拟内存", "tmpfs / proc / sysfs", "bochs-drm 显卡驱动", "evdev 输入", "TTY 与 8250 串口"],
+            chips: ["进程调度", "虚拟内存", "tmpfs / proc / ext2", "bochs-drm 显卡驱动", "evdev 输入", "TTY 与 8250 串口"],
         },
         {
             id: "v86", color: "var(--orange)", title: "v86 模拟器", sub: "WebAssembly · 把 x86 指令即时编译执行",
-            chips: ["x86 CPU + JIT", "256 MB 内存", "Bochs VBE 显卡", "PS/2 键盘鼠标", "16550 串口", "VMware 鼠标后门"],
+            chips: ["x86 CPU + JIT", "256 MB 内存", "Bochs VBE 显卡", "PS/2 键盘鼠标", "16550 串口", "IDE 硬盘", "SB16 声卡", "VMware 鼠标后门"],
         },
         {
             id: "browser", color: "var(--purple)", title: "浏览器（就是这个页面）", sub: "",
-            chips: ["<canvas> 显示画面", "键盘 / 鼠标 / 触摸事件", "串口控制台面板"],
+            chips: ["<canvas> 显示画面", "键盘 / 鼠标 / 触摸事件", "串口控制台面板", "IndexedDB 存硬盘"],
         },
     ];
     const LINKS = [

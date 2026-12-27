@@ -103,7 +103,7 @@ static void draw_pencil(sk_canvas *c, float tx, float ty)
         shadow[i].x = body[i].x + 5;
         shadow[i].y = body[i].y + 6;
     }
-    sk_fill_polygon(c, shadow, 4, SK_RGBA(0x2B, 0x2B, 0x2B, 0x22));
+    sk_fill_polygon(c, shadow, 4, SK_WITH_ALPHA(SK_INK, 0x22));
     sk_rough_style s;
     sk_rough_default(&s);
     s.roughness = 0.6f;

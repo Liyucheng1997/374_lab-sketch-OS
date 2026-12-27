@@ -26,6 +26,7 @@
         bzimage: "images/bzImage",
         initrd: "images/initramfs.cpio.gz",
         manifest: "images/manifest.json",
+        disk: "images/disk.img.gz",
     };
     // 下载顺序就是 v86 加载的顺序：先 wasm，再 BIOS、内核、initramfs
     const DOWNLOADS = [
@@ -63,6 +64,9 @@
         aiBtn: $("btn-ai"), aiPanel: $("ai-panel"), aiSummary: $("ai-summary"), aiForm: $("ai-form"),
         aiKey: $("ai-key"), aiShow: $("ai-show"), aiModel: $("ai-model"), aiEffort: $("ai-effort"),
         aiBase: $("ai-base"), aiAuth: $("ai-auth"), aiThinking: $("ai-thinking"), aiFallback: $("ai-fallback"),
+        filesBtn: $("btn-files"), filesPanel: $("files-panel"), filesPick: $("files-pick"), filesInput: $("files-input"),
+        filesActivity: $("files-activity"), diskSummary: $("disk-summary"), diskExport: $("disk-export"),
+        diskImport: $("disk-import"), diskInput: $("disk-input"), diskReset: $("disk-reset"), diskStatus: $("disk-status"),
         aiTest: $("ai-test"), aiClear: $("ai-clear"), aiStatus: $("ai-status"), aiActivity: $("ai-activity"),
     };
 
@@ -462,10 +466,27 @@
             try { await Promise.race([old.destroy(), sleep(3000)]); } catch (e) { /* 旧模拟器已停 */ }
         }
         if (!(await preflight())) return;
-        boot();
+        const gen = S.gen;
+        const hda = await openDisk();
+        if (gen === S.gen) boot(hda);
     }
 
-    function boot() {
+    /** 硬盘内容（ArrayBuffer）。准备不好时返回 null：照样开机，只是文件留在内存里 */
+    async function openDisk() {
+        try {
+            return await disk.open(async () => {
+                const r = await fetch(versioned(URLS.disk, "disk.img.gz"));
+                if (!r.ok) throw new Error(`下载 ${URLS.disk} 失败（${r.status}）`);
+                return new Uint8Array(await r.arrayBuffer());
+            });
+        } catch (e) {
+            console.warn("SketchOS 网页：硬盘不可用", e);
+            showDiskState({ mode: "memory", error: String(e && e.message || e) });
+            return null;
+        }
+    }
+
+    function boot(hda) {
         const gen = ++S.gen;
         S.dl = {};
         S.lastProgressAt = Date.now();
@@ -485,7 +506,10 @@
 
         let emu;
         try {
-            emu = new V86({
+            emu = new V86(Object.assign(hda ? {
+                // IDE 硬盘：保存 /root 的那块盘。引导顺序仍然是“直接加载内核”，不从硬盘启动
+                hda: { buffer: hda }, boot_order: 0x123,
+            } : {}, {
                 wasm_path: URLS.wasm,
                 bios: { url: URLS.bios },
                 vga_bios: { url: URLS.vgaBios },
@@ -501,7 +525,7 @@
                 disable_speaker: false,
                 // 第二个串口 COM2（I/O 端口 0x2F8、IRQ 3，Linux 里是 /dev/ttyS1）：AI 桥
                 uart1: true,
-            });
+            }));
         } catch (e) {
             showError("模拟器创建失败", "new V86() 抛出了异常。", { detail: String(e && e.message || e) });
             return;
@@ -528,6 +552,7 @@
         updateAiSummary();
         emu.add_listener("serial1-output-byte", mine((b) => aiBridge.feed(b)));
         emu.add_listener("screen-set-size", mine(onScreenSize));
+        emu.add_listener("ide-write-end", mine(() => disk.touched()));
         emu.add_listener("vmware-absolute-mouse", mine((on) => {
             S.mouseMode = on ? "绝对坐标（VMware 后门）" : "PS/2 相对移动";
             updateKbdState();
@@ -624,6 +649,7 @@
         setPhase("restarting");
         setStatus(reason === "guest" ? "SketchOS 请求重启，正在重新开机……" : "正在重启……", "busy");
         showOverlay([h("h2", null, "正在重启……"), h("p", null, "换一台全新的虚拟电脑，从 BIOS 重新开始。")], { dim: true });
+        await disk.save();
         if (old) {
             try { await Promise.race([old.destroy(), sleep(3000)]); } catch (e) { /* 旧模拟器已停 */ }
         }
@@ -638,6 +664,7 @@
         setStatus("SketchOS 已关机", "off");
         release();
         try { await emu.stop(); } catch (e) { /* 已经停了 */ }
+        await disk.save();
         showOverlay([
             h("h2", null, "SketchOS 已经关机了"),
             h("p", null, "内核执行完关机流程后让 CPU 停了下来。点下面的按钮重新开机。"),
@@ -755,7 +782,144 @@
         },
         config: () => ai.cfg,
         onActivity: onAiActivity,
+        onFile: (name, bytes) => {
+            saveBlob(new Blob([bytes]), name);
+            fileRow(`${timeOf()} 已下载：${name}（${fmtBytes(bytes.length)}）`, "");
+        },
     });
+
+    /* ---------- 硬盘与文件互传（js/disk.js、userspace/ai/files.c） ---------- */
+    const disk = new SketchDisk({ onState: showDiskState });
+    const FILE_MAX = 16 * 1024 * 1024;
+
+    function showDiskState(st) {
+        const when = st.savedAt ? "，上次保存 " + new Date(st.savedAt).toLocaleTimeString("zh-CN", { hour12: false }) : "";
+        ui.diskSummary.textContent = st.error ? "没能保存：" + st.error :
+            st.mode === "saved" ? `内容保存在这个浏览器里${when}` :
+            st.mode === "copy" ? "另一个标签页正在使用这块硬盘：这里的改动不会保存" : "这个浏览器不能保存：关掉网页后文件会丢失";
+    }
+
+    function saveBlob(blob, name) {
+        const a = h("a", { href: URL.createObjectURL(blob), download: name });
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+    }
+
+    function fileRow(text, state) {
+        const li = h("li", { "data-state": state }, text);
+        ui.filesActivity.prepend(li);
+        while (ui.filesActivity.children.length > 8) ui.filesActivity.lastChild.remove();
+        return li;
+    }
+
+    let sending = false;
+    async function sendFiles(list) {
+        const files = Array.from(list);
+        if (!files.length) return;
+        toggleFiles(true);
+        if (sending) return void fileRow("上一批文件还没传完，请稍等", "error");
+        sending = true;
+        try {
+            for (let i = 0; i < files.length; i++) {
+                const f = files[i], last = i === files.length - 1;
+                const li = fileRow(`正在传送 ${f.name}……`, "busy");
+                try {
+                    if (f.size > FILE_MAX) throw new Error("超过 16 MB");
+                    const bytes = new Uint8Array(await f.arrayBuffer());
+                    const path = await aiBridge.sendFile(f.name, bytes, last, (got, all) => {
+                        li.textContent = `正在传送 ${f.name}：${all ? Math.floor(got * 100 / all) : 100}%（${fmtBytes(all)}）`;
+                    });
+                    li.textContent = `${timeOf()} 已送到 ${path}`;
+                    li.setAttribute("data-state", "");
+                } catch (e) {
+                    li.textContent = `${f.name} 没有传成功：${e && e.message || e}`;
+                    li.setAttribute("data-state", "error");
+                }
+            }
+        } finally {
+            sending = false;
+        }
+    }
+
+    function toggleFiles(open) {
+        const on = open === undefined ? ui.filesPanel.hidden : open;
+        ui.filesPanel.hidden = !on;
+        ui.filesBtn.setAttribute("aria-pressed", String(on));
+        if (on) Sketch.decorate(ui.filesPanel);
+    }
+
+    /** 换掉整块硬盘（恢复备份 / 恢复出厂），然后重新开机 */
+    async function replaceDisk(bytes, what) {
+        ui.diskStatus.textContent = `正在${what}……`;
+        try {
+            await disk.replace(bytes);
+            ui.diskStatus.textContent = `${what}完成，正在重新开机`;
+            if (S.emu && S.phase !== "off") await coldRestart("user");
+            else if (S.phase === "off") { S.phase = "idle"; await startMachine(); }
+        } catch (e) {
+            ui.diskStatus.textContent = `${what}没有成功：${e && e.message || e}`;
+        }
+    }
+
+    function wireFiles() {
+        ui.filesBtn.addEventListener("click", () => toggleFiles());
+        ui.filesPanel.addEventListener("focusin", release);
+        ui.filesPick.addEventListener("click", () => ui.filesInput.click());
+        ui.filesInput.addEventListener("change", () => {
+            const files = Array.from(ui.filesInput.files);
+            ui.filesInput.value = "";
+            sendFiles(files);
+        });
+        ui.diskExport.addEventListener("click", async () => {
+            try {
+                const d = new Date(), p = (n) => String(n).padStart(2, "0");
+                saveBlob(await disk.exportImage(), `SketchOS-硬盘-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}.img.gz`);
+                ui.diskStatus.textContent = "备份已下载";
+            } catch (e) {
+                ui.diskStatus.textContent = String(e && e.message || e);
+            }
+        });
+        ui.diskImport.addEventListener("click", () => ui.diskInput.click());
+        ui.diskInput.addEventListener("change", async () => {
+            const f = ui.diskInput.files[0];
+            ui.diskInput.value = "";
+            if (!f) return;
+            if (!confirm("用这个备份替换现在的硬盘？\n现在硬盘里的文件会全部被覆盖，不能撤销。")) return;
+            replaceDisk(new Uint8Array(await f.arrayBuffer()), "恢复备份");
+        });
+        ui.diskReset.addEventListener("click", () => {
+            if (confirm("恢复出厂会删除 SketchOS 硬盘里的所有文件和设置，不能撤销。\n要先备份的话，点“取消”，再点“备份硬盘”。"))
+                replaceDisk(null, "恢复出厂");
+        });
+        // 离开页面前再存一次（平时写完盘 0.7 秒就会存，这里只是保险）
+        document.addEventListener("visibilitychange", () => { if (document.hidden) disk.save(); });
+        window.addEventListener("pagehide", () => disk.save());
+
+        // 拖放：整个网页都能接文件
+        const veil = h("div", { class: "drop-veil" }, h("span", null, "松手，把文件放进 SketchOS"));
+        document.body.appendChild(veil);
+        const hasFiles = (e) => e.dataTransfer && Array.from(e.dataTransfer.types).includes("Files");
+        let depth = 0;
+        window.addEventListener("dragenter", (e) => {
+            if (!hasFiles(e)) return;
+            e.preventDefault();
+            depth++;
+            veil.classList.add("on");
+        });
+        window.addEventListener("dragover", (e) => { if (hasFiles(e)) e.preventDefault(); });
+        window.addEventListener("dragleave", (e) => {
+            if (hasFiles(e) && --depth <= 0) { depth = 0; veil.classList.remove("on"); }
+        });
+        window.addEventListener("drop", (e) => {
+            if (!hasFiles(e)) return;
+            e.preventDefault();
+            depth = 0;
+            veil.classList.remove("on");
+            sendFiles(e.dataTransfer.files);
+        });
+    }
 
     function loadAiConfig() {
         try {
@@ -1333,6 +1497,7 @@
         }
         wire();
         wireAi();
+        wireFiles();
         setScaleMode(store("scale") === "1x" ? "1x" : "fit");
         if (store("serial") === "1") toggleSerial(true);
         updateKbdState();
@@ -1358,6 +1523,7 @@
         terminalText: () => term.text(),
         sendSerial: sendSerial,
         aiBridge: aiBridge,
+        disk: disk,
     };
 
     init();

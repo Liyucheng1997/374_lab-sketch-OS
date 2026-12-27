@@ -14,7 +14,7 @@
 #include <sys/types.h>
 
 #ifndef SKETCHOS_VERSION
-#define SKETCHOS_VERSION "1.1"
+#define SKETCHOS_VERSION "1.2"
 #endif
 #define SKETCHOS_NAME "SketchOS"
 

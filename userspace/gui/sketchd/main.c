@@ -250,6 +250,8 @@ static void event_loop(int sfd)
         timeout = min_timeout(timeout, splash_timeout_ms());
         timeout = min_timeout(timeout, menu_timeout_ms());
         timeout = min_timeout(timeout, input_timeout_ms());
+        timeout = min_timeout(timeout, settings_timeout_ms());
+        timeout = min_timeout(timeout, wm_anim_timeout_ms());
         if (comp_has_work())
             timeout = 0;
 
@@ -267,12 +269,17 @@ static void event_loop(int sfd)
             input_tick();
         if (r > 0 && nsrv)
             server_dispatch(pfd + i_srv, nsrv);
-        if (i_clock >= 0 && (pfd[i_clock].revents & POLLIN))
+        if (i_clock >= 0 && (pfd[i_clock].revents & POLLIN)) {
             taskbar_clock_tick();
+            settings_minute();
+            panel_render();       /* 日历上的时间 */
+        }
         if (i_meter >= 0 && (pfd[i_meter].revents & POLLIN))
             taskbar_meter_tick();
         splash_tick();
         menu_tick();
+        settings_tick();
+        wm_anim_tick();
         comp_frame();      /* 每轮循环最多合成一次 */
     }
 }
@@ -301,6 +308,7 @@ int main(int argc, char **argv)
         return 1;
     }
 
+    settings_init();     /* 主题要在画第一个像素之前定下来 */
     int headless = strcmp(opt.backend, "headless") == 0;
     if (!headless)
         vt_setup(STDIN_FILENO);
@@ -345,6 +353,7 @@ int main(int argc, char **argv)
 
     /* ---- 清理：顺序与初始化相反 ---- */
     sk_log("正在退出");
+    settings_shutdown();
     menu_shutdown();
     server_shutdown();
     wm_shutdown();

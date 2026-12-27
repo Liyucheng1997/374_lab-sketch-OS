@@ -421,6 +421,9 @@ static int on_event(sk_window *w, const sk_event *e, void *user)
     case SK_EVENT_RESIZE:
         on_resize(s, e->size.w, e->size.h);
         return 1;
+    case SK_EVENT_THEME:
+        skt_render_all(s);
+        return 1;
     case SK_EVENT_CLIPBOARD:
         skt_paste(s, e->clip.text, e->clip.text_len);
         return 1;

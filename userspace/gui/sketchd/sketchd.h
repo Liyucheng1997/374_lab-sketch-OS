@@ -52,7 +52,7 @@
 #define SKD_FORCE_CLOSE_MS    3000   /* 关闭请求 3 秒没反应，再点关闭就强制结束进程 */
 
 /* 系统调色板之外的派生色（都由 theme.h 的调色板混合得到，保持风格统一） */
-#define SKD_KRAFT  SK_RGB(0xD9, 0xBE, 0x93)   /* 牛皮纸：SK_ORANGE 与 SK_PAPER_DARK 混合的结果 */
+#define SKD_KRAFT  (sk_pal->kraft)   /* 牛皮纸（黑板主题里是墨绿色的黑板） */
 
 /* ====================================================================== */
 /*                          main.c — 公共小工具                            */
@@ -191,6 +191,8 @@ void server_send_key(skd_client *c, uint32_t win, uint32_t keycode, uint32_t sta
 void server_send_focus(skd_client *c, uint32_t win, int focused);
 void server_send_configure(skd_client *c, uint32_t win, int w, int h);
 void server_send_close(skd_client *c, uint32_t win);
+/* 告诉所有客户端某项设置变了 */
+void server_broadcast_setting(const char *key, const char *value);
 void buffer_release(skd_buffer *b);
 /* wm 销毁窗口 / 换缓冲区时通知 server 归还该客户端的配额 */
 void server_window_gone(skd_client *c, size_t bytes);
@@ -199,6 +201,10 @@ void server_buffer_replaced(skd_client *c, size_t old_bytes);
 /* ====================================================================== */
 /*                         wm.c — 窗口管理器                               */
 /* ====================================================================== */
+
+/* 贴边：窗口占满工作区的一半或四分之一（最大化单独用 maximized 表示） */
+enum skd_snap { SKD_SNAP_NONE = 0, SKD_SNAP_LEFT, SKD_SNAP_RIGHT, SKD_SNAP_TL, SKD_SNAP_TR, SKD_SNAP_BL, SKD_SNAP_BR,
+                SKD_SNAP_MAX /* 只在拖动预览时用：松手后最大化 */ };
 
 enum { SKD_STRIP_TOP = 0, SKD_STRIP_BOTTOM, SKD_STRIP_LEFT, SKD_STRIP_RIGHT, SKD_STRIP_COUNT };
 
@@ -221,7 +227,10 @@ typedef struct skd_window {
     int         mapped;                /* 收到第一次 DAMAGE/SHOW 后才显示（避免先闪一下黑框） */
     int         minimized;
     int         maximized;
-    sk_rect     restore_rect;          /* 最大化之前的内容区 */
+    int         snap;                  /* enum skd_snap */
+    sk_rect     restore_rect;          /* 最大化/贴边之前的内容区 */
+    /* 拖左边或上边缩放时，右边/下边要保持不动：等客户端交来新尺寸的缓冲区，再按这条边算出新位置 */
+    int         anchor_r_on, anchor_r, anchor_b_on, anchor_b;
     uint32_t    order;                 /* 创建顺序（任务栏按它排列） */
 
     /* 边框层：四条边各一块小画布（中间被内容挡住，不必保存），坐标相对内容区左上角 */
@@ -271,6 +280,11 @@ void        wm_refresh_cursor(void);       /* 重新判断光标形状（弹窗�
 void        wm_cancel_grabs(void);         /* 弹出菜单时取消正在进行的拖动 */
 int         wm_pointer_x(void);
 int         wm_pointer_y(void);
+void        wm_theme_changed(void);        /* 边框层都要用新颜色重画 */
+void        wm_snap(skd_window *w, int snap);
+void        wm_toggle_show_desktop(void);
+int         wm_anim_timeout_ms(void);      /* 最小化/还原时飞过去的线框动画；-1 = 没有动画 */
+void        wm_anim_tick(void);
 
 /* ====================================================================== */
 /*                  desktop.c — 桌面背景、图标、右键菜单                    */
@@ -282,6 +296,9 @@ void desktop_paint(sk_canvas *dst, sk_rect r);
 /* 鼠标在桌面空白处（没有窗口、不在任务栏）按下 */
 void desktop_pointer_down(int x, int y, uint32_t button, int clicks);
 void desktop_cycle_wallpaper(void);
+int  desktop_set_wallpaper(const char *key);   /* grid/ruled/blank/kraft；不认识返回 -1 */
+void desktop_set_doodles(int on);
+void desktop_redraw(void);
 void desktop_clear_selection(void);
 const char *desktop_wallpaper_name(void);
 
@@ -299,6 +316,10 @@ void    taskbar_pointer_down(int x, int y, uint32_t button);
 void    taskbar_pointer_up(int x, int y, uint32_t button);
 void    taskbar_windows_changed(void);      /* 窗口增删、标题/焦点/最小化变化 */
 void    taskbar_set_start_pressed(int on);  /* 开始菜单打开时按钮保持按下 */
+void    taskbar_volume_changed(void);
+void    taskbar_redraw(void);
+int     taskbar_wheel(int x, int y, int delta);  /* 在喇叭上滚动 = 调音量，返回 1 */
+sk_rect taskbar_window_rect(uint32_t win);  /* 某个窗口的按钮（没有时返回空矩形） */
 sk_rect taskbar_start_rect(void);
 int     taskbar_clock_fd(void);             /* timerfd：每个整分钟触发 */
 int     taskbar_meter_fd(void);             /* timerfd：每 2 秒触发 */
@@ -309,6 +330,19 @@ void    taskbar_meter_tick(void);
 /*          menu.c — 开始菜单、右键菜单、确认框、Alt+Tab、提示条            */
 /* ====================================================================== */
 
+/* 弹层：一块浮在最上面的小画布（透明处 alpha=0） */
+#define SKD_POPUP_SHADOW 6
+typedef struct {
+    int        visible;
+    sk_rect    r;          /* 屏幕坐标 */
+    sk_canvas *c;
+} skd_popup;
+int  popup_alloc(skd_popup *p, sk_rect r);
+void popup_hide(skd_popup *p);
+void popup_blit(const skd_popup *p, sk_canvas *dst, sk_rect r);
+/* 一张手绘的纸片：排线阴影 + 纸 + 铅笔轮廓 */
+void popup_paper(sk_canvas *c, int w, int h, sk_color paper, uint32_t seed);
+
 void menu_init(int w, int h);
 void menu_shutdown(void);
 void menu_paint(sk_canvas *dst, sk_rect r);
@@ -317,7 +351,8 @@ int  menu_is_open(void);                    /* 有需要抢占鼠标/键盘的�
 int  menu_pointer_motion(int x, int y);
 int  menu_pointer_down(int x, int y, uint32_t button);
 int  menu_pointer_up(int x, int y, uint32_t button);
-int  menu_key(uint32_t keycode, uint32_t state, uint32_t mods);
+int  menu_key(uint32_t keycode, uint32_t state, uint32_t mods, uint32_t codepoint);
+int  menu_wheel(int delta);
 void menu_toggle_start(void);
 void menu_open_desktop(int x, int y);       /* 桌面右键菜单 */
 void menu_confirm_power(int reboot);        /* “确定要关机吗？” */
@@ -329,6 +364,38 @@ void menu_switcher_hide(void);
 void menu_toast(const char *text, int ms);
 int  menu_timeout_ms(void);                 /* 下一次需要醒来的时间（-1 = 不需要） */
 void menu_tick(void);
+
+/* ====================================================================== */
+/*                panel.c — 任务栏弹出的日历和音量面板                      */
+/* ====================================================================== */
+
+void panel_toggle_calendar(void);
+void panel_toggle_volume(int anchor_x);
+int  panel_is_open(void);
+void panel_close(void);
+void panel_render(void);
+void panel_volume_changed(void);
+void panel_paint(sk_canvas *dst, sk_rect r);
+int  panel_pointer_motion(int x, int y);
+void panel_pointer_down(int x, int y, uint32_t button);
+void panel_pointer_up(int x, int y);
+void panel_wheel(int delta);
+void panel_key(uint32_t keycode);
+
+/* ====================================================================== */
+/*                settings.c — 主题、纸张、音量（保存到文件）                */
+/* ====================================================================== */
+
+void settings_init(void);
+void settings_shutdown(void);
+int  settings_set(const char *key, const char *value);   /* 键或值不合法返回 -1 */
+void settings_toggle_theme(void);
+int  settings_volume(void);
+void settings_set_volume(int percent);
+void settings_toggle_mute(void);
+int  settings_timeout_ms(void);
+void settings_tick(void);
+void settings_minute(void);                 /* 每分钟：auto 主题看看要不要切换 */
 
 /* ====================================================================== */
 /*                         splash.c — 启动动画                             */

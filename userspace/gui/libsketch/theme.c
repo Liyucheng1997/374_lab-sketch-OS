@@ -13,6 +13,7 @@
  *   - 彩色只用排线或荧光笔，大面积不平涂；文字永远清晰（深色墨水，必要时加一圈纸色描边）。
  */
 #include <math.h>
+#include <stddef.h>
 #include <string.h>
 
 #include "sketch/theme.h"
@@ -21,26 +22,83 @@
 /* ======================================================================
  * 调色板
  * 终端 16 色要画在暖白色的纸上：传统终端的“白色/亮白色”在白底上看不见，
- * 黄色也太浅。这里全部调成在纸上有足够对比度的蜡笔色。
+ * 黄色也太浅。白纸主题里全部调成在纸上有足够对比度的蜡笔色；黑板主题里则是浅浅的粉笔色。
  * ====================================================================== */
-const sk_color sk_ansi_palette[16] = {
-    SK_RGB(0x2B, 0x2B, 0x2B),   /* 0 黑：铅笔墨色 */
-    SK_RGB(0xC4, 0x3E, 0x37),   /* 1 红 */
-    SK_RGB(0x3B, 0x8A, 0x42),   /* 2 绿 */
-    SK_RGB(0xA8, 0x7A, 0x00),   /* 3 黄（深芥末黄，白底上也看得清） */
-    SK_RGB(0x2F, 0x5F, 0xB8),   /* 4 蓝 */
-    SK_RGB(0x96, 0x45, 0xA8),   /* 5 品红 */
-    SK_RGB(0x1E, 0x84, 0x80),   /* 6 青 */
-    SK_RGB(0x8A, 0x8A, 0x8A),   /* 7 “白”= 浅灰 */
-    SK_RGB(0x66, 0x66, 0x66),   /* 8 亮黑 = 深灰 */
-    SK_RGB(0xE0, 0x60, 0x5A),   /* 9 亮红 */
-    SK_RGB(0x4E, 0xA6, 0x55),   /* 10 亮绿 */
-    SK_RGB(0xC9, 0x9A, 0x10),   /* 11 亮黄 */
-    SK_RGB(0x4A, 0x7B, 0xD0),   /* 12 亮蓝 */
-    SK_RGB(0xB8, 0x62, 0xC8),   /* 13 亮品红 */
-    SK_RGB(0x2F, 0xA8, 0xA0),   /* 14 亮青 */
-    SK_RGB(0xB4, 0xB4, 0xB4),   /* 15 亮白 = 淡灰 */
+static const sk_palette palettes[SK_THEME_COUNT] = {
+    [SK_THEME_PAPER] = {
+        .paper = SK_RGB(0xFF, 0xFD, 0xF7), .paper_dark = SK_RGB(0xF4, 0xEF, 0xE1),
+        .desk_paper = SK_RGB(0xFB, 0xF8, 0xEF), .desk_grid = SK_RGB(0xDD, 0xE8, 0xF3),
+        .ink = SK_RGB(0x2B, 0x2B, 0x2B), .ink_soft = SK_RGB(0x5C, 0x5C, 0x5C),
+        .ink_faint = SK_RGB(0xA0, 0xA0, 0xA0), .shadow = SK_RGB(0xB4, 0xB4, 0xB4),
+        .highlight = SK_RGBA(0xF7, 0xE4, 0x63, 0x90), .focus = SK_RGB(0x4A, 0x7B, 0xD0),
+        .kraft = SK_RGB(0xD9, 0xBE, 0x93),
+        .ansi = {
+        SK_RGB(0x2B, 0x2B, 0x2B),   /* 0 黑：铅笔墨色 */
+        SK_RGB(0xC4, 0x3E, 0x37),   /* 1 红 */
+        SK_RGB(0x3B, 0x8A, 0x42),   /* 2 绿 */
+        SK_RGB(0xA8, 0x7A, 0x00),   /* 3 黄（深芥末黄，白底上也看得清） */
+        SK_RGB(0x2F, 0x5F, 0xB8),   /* 4 蓝 */
+        SK_RGB(0x96, 0x45, 0xA8),   /* 5 品红 */
+        SK_RGB(0x1E, 0x84, 0x80),   /* 6 青 */
+        SK_RGB(0x8A, 0x8A, 0x8A),   /* 7 “白”= 浅灰 */
+        SK_RGB(0x66, 0x66, 0x66),   /* 8 亮黑 = 深灰 */
+        SK_RGB(0xE0, 0x60, 0x5A),   /* 9 亮红 */
+        SK_RGB(0x4E, 0xA6, 0x55),   /* 10 亮绿 */
+        SK_RGB(0xC9, 0x9A, 0x10),   /* 11 亮黄 */
+        SK_RGB(0x4A, 0x7B, 0xD0),   /* 12 亮蓝 */
+        SK_RGB(0xB8, 0x62, 0xC8),   /* 13 亮品红 */
+        SK_RGB(0x2F, 0xA8, 0xA0),   /* 14 亮青 */
+        SK_RGB(0xB4, 0xB4, 0xB4),   /* 15 亮白 = 淡灰 */
+        },
+    },
+    [SK_THEME_BOARD] = {
+        .paper = SK_RGB(0x2C, 0x3A, 0x36), .paper_dark = SK_RGB(0x24, 0x30, 0x2D),
+        .desk_paper = SK_RGB(0x20, 0x2C, 0x29), .desk_grid = SK_RGB(0x2D, 0x3C, 0x38),
+        .ink = SK_RGB(0xED, 0xE9, 0xDD), .ink_soft = SK_RGB(0xB6, 0xBB, 0xB2),
+        .ink_faint = SK_RGB(0x7E, 0x88, 0x82), .shadow = SK_RGB(0x12, 0x18, 0x17),
+        .highlight = SK_RGBA(0xF7, 0xE4, 0x63, 0x40), .focus = SK_RGB(0x86, 0xB0, 0xF2),
+        .kraft = SK_RGB(0x24, 0x43, 0x39),
+        .ansi = {
+            SK_RGB(0x4C, 0x58, 0x54), SK_RGB(0xF0, 0x86, 0x7E), SK_RGB(0x8C, 0xCB, 0x8A), SK_RGB(0xE8, 0xC4, 0x62),
+            SK_RGB(0x86, 0xB0, 0xF2), SK_RGB(0xD3, 0x9C, 0xE4), SK_RGB(0x74, 0xCD, 0xC5), SK_RGB(0xD5, 0xD3, 0xC8),
+            SK_RGB(0x8E, 0x98, 0x92), SK_RGB(0xFF, 0xA6, 0x9E), SK_RGB(0xAD, 0xE2, 0xA8), SK_RGB(0xF7, 0xDC, 0x8C),
+            SK_RGB(0xA9, 0xC8, 0xFA), SK_RGB(0xE5, 0xBB, 0xF1), SK_RGB(0x9B, 0xE3, 0xDC), SK_RGB(0xF7, 0xF4, 0xEA),
+        },
+    },
 };
+const sk_palette *sk_pal = &palettes[SK_THEME_PAPER];
+
+int sk_theme_get(void) { return (int)(sk_pal - palettes); }
+
+int sk_theme_set(int theme)
+{
+    if (theme < 0 || theme >= SK_THEME_COUNT || theme == sk_theme_get())
+        return 0;
+    sk_pal = &palettes[theme];
+    return 1;
+}
+
+sk_color sk_accent_ink(sk_color c) { return SK_IS_DARK ? sk_mix(c, SK_RGB(255, 255, 255), 90) : c; }
+
+sk_color sk_theme_adapt(sk_color c)
+{
+    /* 只比较 RGB，alpha 保留调用者给的 */
+    static const unsigned char field[] = {
+        offsetof(sk_palette, paper), offsetof(sk_palette, paper_dark), offsetof(sk_palette, desk_paper),
+        offsetof(sk_palette, ink), offsetof(sk_palette, ink_soft), offsetof(sk_palette, ink_faint),
+        offsetof(sk_palette, shadow),
+    };
+    for (int t = 0; t < SK_THEME_COUNT; t++) {
+        if (&palettes[t] == sk_pal)
+            continue;
+        for (size_t i = 0; i < sizeof field; i++) {
+            sk_color from = *(const sk_color *)((const char *)&palettes[t] + field[i]);
+            if (((from ^ c) & 0x00FFFFFFu) == 0)
+                return (*(const sk_color *)((const char *)sk_pal + field[i]) & 0x00FFFFFFu) | (c & 0xFF000000u);
+        }
+    }
+    return c;
+}
 
 /* ======================================================================
  * 预设样式

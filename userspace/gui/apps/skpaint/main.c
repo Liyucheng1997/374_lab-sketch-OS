@@ -101,7 +101,7 @@ static const struct {
 
 /* 调色盘：系统主题的蜡笔色，再加上纯黑和纯白 */
 static const sk_color palette[NSWATCH] = {
-    SK_RGB(0, 0, 0), SK_INK_SOFT, SK_SHADOW, PAINT_WHITE,
+    SK_RGB(0, 0, 0), SK_RGB(0x5C, 0x5C, 0x5C), SK_RGB(0xB4, 0xB4, 0xB4), PAINT_WHITE,
     SK_RED, SK_ORANGE, SK_YELLOW, SK_GREEN, SK_TEAL, SK_BLUE, SK_PURPLE, SK_PINK,
 };
 

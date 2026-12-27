@@ -60,6 +60,8 @@
 #include "skutil.h"
 #include "skfiles.h"
 
+#include <skai.h>
+
 #define PAD          10
 #define TOOL_Y       8
 #define TOOL_H       38
@@ -92,11 +94,12 @@ static const struct {
 /* 右键菜单里的动作 */
 enum {
     ACT_NONE = -1, ACT_OPEN, ACT_TERMINAL, ACT_TERMINAL_HERE, ACT_COPY, ACT_PASTE, ACT_RENAME,
-    ACT_DELETE, ACT_NEW_FOLDER, ACT_NEW_FILE, ACT_PROPS, ACT_PROPS_DIR, ACT_REFRESH, ACT_HIDDEN,
+    ACT_DELETE, ACT_EXPORT, ACT_NEW_FOLDER, ACT_NEW_FILE, ACT_PROPS, ACT_PROPS_DIR, ACT_REFRESH, ACT_HIDDEN,
 };
 
 /* “大小”列右对齐，后面补两个空格，免得数字和右边的“类型”挤在一起 */
 static const char *const col_titles[4] = { "名称", "大小  ", "类型", "修改时间" };
+static const int col_widths_narrow[4] = { 0, -80, 74, 156 };   /* 半屏窗口：把地方让给文件名 */
 static const int col_widths[4] = { 0, -84, 140, 156 };   /* 0 = 占满剩余宽度；负数 = 右对齐 */
 
 typedef struct {
@@ -130,6 +133,7 @@ typedef struct {
     place      places_tab[PLACES_MAX];
     int        nplaces;
 
+    int        narrow;                  /* 列表用的是窄的列宽 */
     int        menu_act[MENU_MAX];      /* 当前弹出菜单每一项对应的动作 */
     char       menu_target[FM_NAME_MAX];/* 右键点中的项目名（空 = 点在空白处） */
 
@@ -1062,6 +1066,16 @@ static void on_sort(sk_widget *w, int col, void *user)
 
 /* ================================================================ 动作分发 */
 
+/* “存到我的电脑”：经 skaid 和第二个串口把文件交给网页，由浏览器下载 */
+static void do_export(fm_app *fm, const char *name)
+{
+    char path[FM_PATH_MAX], err[256];
+    if (full_path(fm, name, path, sizeof path) != 0)
+        return;
+    if (skai_export(path, err, sizeof err) != 0)
+        ask(fm, "存到我的电脑", "知道了", "没有成功：%s。", err);
+}
+
 static void do_action(fm_app *fm, int act, const char *name)
 {
     char dir[FM_PATH_MAX];
@@ -1076,6 +1090,7 @@ static void do_action(fm_app *fm, int act, const char *name)
     case ACT_PASTE:         do_paste(fm); break;
     case ACT_RENAME:        do_rename(fm, name); break;
     case ACT_DELETE:        do_delete(fm, name); break;
+    case ACT_EXPORT:        do_export(fm, name); break;
     case ACT_NEW_FOLDER:    do_new(fm, 1); break;
     case ACT_NEW_FILE:      do_new(fm, 0); break;
     case ACT_PROPS:         show_properties(fm, name); break;
@@ -1163,6 +1178,8 @@ static void popup_menu(fm_app *fm, int row, int x, int y)
             ITEM("粘贴", ACT_PASTE);
         ITEM("重命名", ACT_RENAME);
         ITEM("删除", ACT_DELETE);
+        if (!e->is_dir)
+            ITEM("存到我的电脑", ACT_EXPORT);
         ITEM("-", ACT_NONE);
         ITEM("属性", ACT_PROPS);
     } else {
@@ -1417,6 +1434,11 @@ static void layout(sk_ui *ui, int W, int H, void *user)
         list_x += PLACES_W + 8;
     }
     sk_widget_set_rect(fm->list, sk_rect_make(list_x, BODY_Y, W - PAD - list_x, body_h));
+    int narrow = W - PAD - list_x < 540;
+    if (narrow != fm->narrow) {
+        fm->narrow = narrow;
+        sk_list_set_columns(fm->list, col_titles, narrow ? col_widths_narrow : col_widths, 4);
+    }
     sk_widget_set_rect(fm->status, sk_rect_make(PAD + 2, H - STATUS_H + 1, W - 2 * PAD - 4, STATUS_H - 4));
 
     if (fm->debug) {
@@ -1483,7 +1505,7 @@ static void setup_places(fm_app *fm)
     add_place(fm, "主目录", SK_ICON_HOME, fm->home);
     static const struct { const char *name; int icon; } sub[] = {
         { "文档", SK_ICON_BOOK }, { "图片", SK_ICON_IMAGE }, { "音乐", SK_ICON_MUSIC },
-        { "示例", SK_ICON_TERMINAL },
+        { "下载", SK_ICON_SAVE }, { "示例", SK_ICON_TERMINAL },
     };
     for (size_t i = 0; i < SK_ARRAY_LEN(sub); i++) {
         sk_path_join(path, sizeof path, fm->home, sub[i].name);
@@ -1559,7 +1581,7 @@ int main(int argc, char **argv)
         sk_app_disconnect(fm.app);
         return 1;
     }
-    sk_window_set_min_size(fm.win, 600, 400);
+    sk_window_set_min_size(fm.win, 500, 360);
     fm.ui = sk_ui_new(fm.win);
     if (!fm.ui) {
         sk_app_disconnect(fm.app);

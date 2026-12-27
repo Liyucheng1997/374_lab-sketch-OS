@@ -362,6 +362,9 @@
                 d = pen.curve(pts) + pen.polyline([[13.5, 2.5], [17.5, 5.5], [13.5, 8.5]]);
                 break;
             }
+            case "disk":
+                d = pen.rect(2.5, 3.5, 17, 15) + pen.ellipse(9.5, 11, 9, 9) + pen.ellipse(9.5, 11, 2, 2) + pen.line(16.5, 6.5, 13, 13.5);
+                break;
             case "sparkle":
                 // AI：一颗四角星，右上角再闪一颗小的
                 d = pen.polyline([[9, 2.5], [11, 8.5], [17, 10.5], [11, 12.5], [9, 18.5], [7, 12.5], [1.5, 10.5], [7, 8.5]], true) +

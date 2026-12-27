@@ -79,8 +79,9 @@ def char_to_keys(ch):
 class VM:
     def __init__(self, kernel=DEFAULT_KERNEL, initrd=DEFAULT_INITRD, cmdline=DEFAULT_CMDLINE,
                  extra_cmdline="", mem=256, workdir=None, log_path=None, extra_args=None,
-                 screen_w=1024, screen_h=768, audio_wav=None):
-        """audio_wav：把声卡放出的声音录进这个 WAV 文件（默认丢掉）"""
+                 screen_w=1024, screen_h=768, audio_wav=None, disk=None):
+        """audio_wav：把声卡放出的声音录进这个 WAV 文件（默认丢掉）；disk：硬盘镜像文件（默认不接硬盘）"""
+        self.disk = disk
         self.audio_wav = audio_wav
         self.kernel = kernel
         self.initrd = initrd
@@ -110,7 +111,8 @@ class VM:
         args = [
             "qemu-system-i386", "-m", str(self.mem),
             "-kernel", self.kernel, "-initrd", self.initrd, "-append", self.cmdline,
-            "-vga", "std", "-display", "none", "-no-reboot", "-S",   # -S: 先暂停，连上串口后再开机，避免丢失早期输出
+            # 显卡的“首选分辨率”固定成 1024x768：新版 QEMU 默认报 1280x800，fbdev 后端会照着用
+            "-vga", "std", "-global", "VGA.xres=1024", "-global", "VGA.yres=768", "-display", "none", "-no-reboot", "-S",   # -S: 先暂停，连上串口后再开机，避免丢失早期输出
             "-chardev", "socket,id=ser0,path=%s,server=on,wait=off" % ser_path,
             "-serial", "chardev:ser0",
             "-qmp", "unix:%s,server=on,wait=off" % qmp_path,
@@ -118,7 +120,7 @@ class VM:
             # 和网页版（v86）一样插一块 SB16 声卡；声音默认丢掉（none），audio_wav 时录进 WAV 文件
             "-audiodev", ("wav,id=snd0,path=%s" % self.audio_wav) if self.audio_wav else "none,id=snd0",
             "-device", "sb16,audiodev=snd0",
-        ] + self.extra_args
+        ] + (["-drive", "file=%s,format=raw,if=ide,index=0" % self.disk] if self.disk else []) + self.extra_args
         self.proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         deadline = time.time() + 15
         while not (os.path.exists(ser_path) and os.path.exists(qmp_path)):

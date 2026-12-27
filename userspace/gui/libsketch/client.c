@@ -290,7 +290,7 @@ static void fill_hdr(sk_msg_header *h, int type, size_t size)
 static size_t ev_min_size(int type)
 {
     switch (type) {
-    case SK_EV_WELCOME:        return sizeof(sk_ev_welcome);
+    case SK_EV_WELCOME:        return offsetof(sk_ev_welcome, theme);
     case SK_EV_WINDOW_CREATED: return sizeof(sk_ev_window_created);
     case SK_EV_MOUSE:          return sizeof(sk_ev_mouse);
     case SK_EV_KEY:            return sizeof(sk_ev_key);
@@ -299,6 +299,7 @@ static size_t ev_min_size(int type)
     case SK_EV_CLOSE:          return sizeof(sk_ev_window);
     case SK_EV_CLIPBOARD:      return offsetof(sk_ev_clipboard, text);
     case SK_EV_ERROR:          return offsetof(sk_ev_error, message);
+    case SK_EV_SETTING:        return sizeof(sk_msg_setting);
     default:                   return 0;
     }
 }
@@ -523,6 +524,8 @@ sk_app *sk_app_connect(const char *app_name)
         app_warn(app, "协议版本不一致：服务器 %u，本程序 %d（继续尝试）", wel->version, SK_PROTO_VERSION);
     app->screen_w = wel->screen_w;
     app->screen_h = wel->screen_h;
+    if (m->len >= (int)sizeof *wel)
+        sk_theme_set((int)wel->theme);         /* 第一次画窗口之前就要用对颜色 */
     free(m);
     return app;
 }
@@ -1015,6 +1018,18 @@ void sk_app_launch(sk_app *app, const char *app_id, const char *arg)
     send_msg(app, &req, sizeof req, -1);
 }
 
+void sk_app_set_setting(sk_app *app, const char *key, const char *value)
+{
+    if (!app || app->dead || !key || !value)
+        return;
+    sk_msg_setting req;
+    memset(&req, 0, sizeof req);
+    fill_hdr(&req.hdr, SK_REQ_SET_SETTING, sizeof req);
+    copy_utf8(req.key, sizeof req.key, key);
+    copy_utf8(req.value, sizeof req.value, value);
+    send_msg(app, &req, sizeof req, -1);
+}
+
 /* ---------------------------------------------------------------- fd / 定时器 / 空闲回调
  *
  * 三张表都是数组。遍历期间（walking>0）删除只打 removed 标记，
@@ -1323,6 +1338,37 @@ static int newer_move_queued(const msg_node *m, const sk_ev_mouse *ev)
            nx->modifiers == ev->modifiers;
 }
 
+/* 设置变了：主题先换好调色板，再通知每个窗口 */
+static void handle_setting(sk_app *app, msg_node *m)
+{
+    sk_msg_setting *ev = (sk_msg_setting *)m->data;
+    ev->key[sizeof ev->key - 1] = ev->value[sizeof ev->value - 1] = 0;
+    sk_event e;
+    memset(&e, 0, sizeof e);
+    e.type = SK_EVENT_SETTING;
+    if (strcmp(ev->key, "theme") == 0) {
+        if (!sk_theme_set(strcmp(ev->value, "board") == 0 ? SK_THEME_BOARD : SK_THEME_PAPER))
+            return;
+        e.type = SK_EVENT_THEME;
+    }
+    e.setting.key = ev->key;
+    e.setting.value = ev->value;
+    /* 回调里可能关掉窗口，链表会变：先记下 id，再逐个查找 */
+    uint32_t ids[32];
+    int n = 0;
+    for (sk_window *w = app->windows; w && n < 32; w = w->next)
+        ids[n++] = w->id;
+    for (int i = 0; i < n; i++) {
+        sk_window *w = find_window(app, ids[i]);
+        if (!w)
+            continue;
+        e.win = w;
+        deliver(w, &e);
+        if (w->dead && w->busy == 0)
+            reap_window(app, w);
+    }
+}
+
 static void dispatch_one(sk_app *app, msg_node *m)
 {
     const sk_msg_header *h = (const sk_msg_header *)m->data;
@@ -1403,6 +1449,9 @@ static void dispatch_one(sk_app *app, msg_node *m)
         return;
     case SK_EV_ERROR:
         print_error(app, m);
+        return;
+    case SK_EV_SETTING:
+        handle_setting(app, m);
         return;
     case SK_EV_WELCOME:
     case SK_EV_WINDOW_CREATED:

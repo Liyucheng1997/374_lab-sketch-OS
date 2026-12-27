@@ -143,7 +143,7 @@ static void cell_colors(const tcell *c, sk_color *fg, sk_color *bg, int *plain)
     }
     /* 纸色主题里 ANSI 的“白色”(7/15) 是浅灰，好在纸上能看见；但它出现在彩色背景上时
      * （例如 ls 的 37;41），程序的本意是“白字”，这时用纸色才看得清 */
-    if (!p && TC_KIND(c->fg) == TC_INDEXED && ((c->fg & 0xFF) == 7 || (c->fg & 0xFF) == 15) &&
+    if (!SK_IS_DARK && !p && TC_KIND(c->fg) == TC_INDEXED && ((c->fg & 0xFF) == 7 || (c->fg & 0xFF) == 15) &&
         !(c->attr & TA_REVERSE))
         f = SK_PAPER;
     if (c->attr & TA_DIM)

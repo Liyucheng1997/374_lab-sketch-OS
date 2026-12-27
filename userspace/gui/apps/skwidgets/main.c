@@ -243,7 +243,7 @@ static void build_page0(gallery *g)
     g->chk_b = add(g, 0, sk_checkbox_new(ui, z, "显示网格", 0, on_check, g));
     g->chk_c = add(g, 0, sk_checkbox_new(ui, z, "禁用的选项", 1, on_check, g));
     sk_widget_set_enabled(g->chk_c, 0);
-    static const sk_color colors[8] = { SK_INK, SK_BLUE, SK_RED, SK_GREEN, SK_YELLOW, SK_ORANGE, SK_PURPLE, SK_TEAL };
+    const sk_color colors[8] = { SK_INK, SK_BLUE, SK_RED, SK_GREEN, SK_YELLOW, SK_ORANGE, SK_PURPLE, SK_TEAL };
     for (int i = 0; i < 8; i++)
         g->swatch[i] = add(g, 0, sk_swatch_new(ui, z, colors[i], on_swatch, g));
     sk_widget_set_checked(g->swatch[1], 1);

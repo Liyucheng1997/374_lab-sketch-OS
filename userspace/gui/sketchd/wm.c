@@ -35,9 +35,11 @@ typedef enum {
 } pstate;
 
 enum { HIT_NONE = 0, HIT_CONTENT, HIT_TITLE, HIT_BUTTON, HIT_RESIZE, HIT_BORDER };
-enum { RS_RIGHT = 1, RS_BOTTOM = 2 };
+enum { RS_RIGHT = 1, RS_BOTTOM = 2, RS_LEFT = 4, RS_TOP = 8 };
 
 #define RESIZE_GRIP 14       /* 右下角“抓手”的大小 */
+#define SNAP_CORNER 90       /* 拖到左右屏幕边缘、离上下边这么近时，贴成四分之一屏 */
+#define ANIM_MS 170          /* 线框动画时长 */
 #define MOVE_THRESHOLD 3     /* 按下后移动超过这么多像素才开始拖动（避免双击时抖动） */
 
 static skd_window *g_z[SKD_MAX_WINDOWS];
@@ -57,6 +59,11 @@ static int         g_drag_started;
 static int         g_press_x, g_press_y;
 static sk_rect     g_rs_rect;            /* P_RESIZE：虚线框代表的新内容区 */
 static int         g_rs_mode, g_rs_w0, g_rs_h0;
+static int         g_rs_x0, g_rs_y0;
+static int         g_snap_preview;       /* P_MOVE：松手的话会贴到哪里（enum skd_snap） */
+static struct { int on; sk_rect from, to, cur; uint64_t t0; uint32_t seed; } g_anim;
+static uint32_t    g_peek[SKD_MAX_WINDOWS];   /* “显示桌面”时最小化了哪些窗口，再点一次还原它们 */
+static int         g_npeek;
 static skd_window *g_hover;              /* 指针在其内容区内的窗口（ENTER/LEAVE 用） */
 static skd_window *g_hover_frame;        /* 指针悬停在其标题栏按钮上的窗口 */
 static int         g_hover_btn = -1;
@@ -76,6 +83,7 @@ static int         g_super_alone;
 
 static void update_hover(int x, int y);
 static void focus_topmost(void);
+static void anim_start(sk_rect from, sk_rect to, uint32_t seed);
 
 /* ====================================================================== */
 /*                               几何                                      */
@@ -110,6 +118,37 @@ static void strip_rects(int cw, int ch, sk_rect out[SKD_STRIP_COUNT])
     out[SKD_STRIP_BOTTOM] = sk_rect_make(o.x, ch, o.w, SK_MAX(bottom, 0));
     out[SKD_STRIP_LEFT]   = sk_rect_make(o.x, 0, SK_MAX(left, 0), ch);
     out[SKD_STRIP_RIGHT]  = sk_rect_make(cw, 0, SK_MAX(right, 0), ch);
+}
+
+/* 贴边位置对应的外框（含标题栏） */
+static sk_rect snap_box(int snap)
+{
+    sk_rect wa = skd_work_area();
+    int hw = wa.w / 2, hh = wa.h / 2;
+    switch (snap) {
+    case SKD_SNAP_LEFT:  return sk_rect_make(wa.x, wa.y, hw, wa.h);
+    case SKD_SNAP_RIGHT: return sk_rect_make(wa.x + hw, wa.y, wa.w - hw, wa.h);
+    case SKD_SNAP_TL:    return sk_rect_make(wa.x, wa.y, hw, hh);
+    case SKD_SNAP_TR:    return sk_rect_make(wa.x + hw, wa.y, wa.w - hw, hh);
+    case SKD_SNAP_BL:    return sk_rect_make(wa.x, wa.y + hh, hw, wa.h - hh);
+    case SKD_SNAP_BR:    return sk_rect_make(wa.x + hw, wa.y + hh, wa.w - hw, wa.h - hh);
+    default:             return wa;
+    }
+}
+
+/* 指针拖着窗口走到屏幕边缘时，松手会贴成什么样 */
+static int snap_at(int x, int y)
+{
+    sk_rect wa = skd_work_area();
+    int left = x <= wa.x + 1, right = x >= rect_right(wa) - 2;
+    if (left || right) {
+        if (y < wa.y + SNAP_CORNER)
+            return left ? SKD_SNAP_TL : SKD_SNAP_TR;
+        if (y > rect_bottom(wa) - SNAP_CORNER)
+            return left ? SKD_SNAP_BL : SKD_SNAP_BR;
+        return left ? SKD_SNAP_LEFT : SKD_SNAP_RIGHT;
+    }
+    return y <= wa.y + 1 ? SKD_SNAP_MAX : SKD_SNAP_NONE;
 }
 
 static void damage_window(const skd_window *w)
@@ -300,6 +339,7 @@ void wm_activate(skd_window *w)
     if (w->minimized) {
         w->minimized = 0;
         damage_window(w);
+        anim_start(taskbar_window_rect(w->id), frame_box(w), w->seed);
     }
     raise_window(w);
     wm_set_focus(w);
@@ -542,6 +582,11 @@ void wm_attach_buffer(skd_window *w, skd_buffer *buf)
     sk_canvas_init(&w->content, w->buf.pixels, w->buf.w, w->buf.h, w->buf.w);
     w->rect.w = w->buf.w;
     w->rect.h = w->buf.h;
+    if (w->anchor_r_on)
+        w->rect.x = w->anchor_r - w->rect.w;
+    if (w->anchor_b_on)
+        w->rect.y = w->anchor_b - w->rect.h;
+    w->anchor_r_on = w->anchor_b_on = 0;
     keep_reachable(w);
     damage_window(w);
     if (g_ps == P_IDLE)
@@ -586,7 +631,7 @@ void wm_show_window(skd_window *w)
 void wm_move_window(skd_window *w, int x, int y)
 {
     damage_window(w);
-    w->maximized = 0;
+    w->maximized = w->snap = 0;
     w->rect.x = SK_CLAMP(x, -SK_MAX_WIN_SIZE, 2 * SK_MAX_WIN_SIZE);
     w->rect.y = SK_CLAMP(y, -SK_MAX_WIN_SIZE, 2 * SK_MAX_WIN_SIZE);
     keep_reachable(w);
@@ -612,6 +657,7 @@ void wm_minimize(skd_window *w)
         return;
     damage_window(w);
     w->minimized = 1;
+    anim_start(frame_box(w), taskbar_window_rect(w->id), w->seed);
     if (g_grab == w) {
         g_grab = NULL;
         g_ps = g_btns ? P_SWALLOW : P_IDLE;
@@ -630,7 +676,9 @@ void wm_toggle_maximize(skd_window *w)
     damage_window(w);
     if (!w->maximized) {
         sk_rect wa = skd_work_area();
-        w->restore_rect = w->rect;
+        if (!w->snap)
+            w->restore_rect = w->rect;
+        w->snap = SKD_SNAP_NONE;
         int cw = SK_MAX(wa.w - 2 * SK_BORDER, w->min_w);
         int ch = SK_MAX(wa.h - SK_TITLE_H - SK_BORDER, w->min_h);
         w->rect.x = wa.x + SK_BORDER;
@@ -645,6 +693,138 @@ void wm_toggle_maximize(skd_window *w)
         server_send_configure(w->client, w->id, w->restore_rect.w, w->restore_rect.h);
     }
     damage_window(w);
+}
+
+/* 把窗口贴到屏幕的一半或四分之一；snap = NONE 时还原成贴边之前的大小和位置 */
+void wm_snap(skd_window *w, int snap)
+{
+    if (!w || !(w->flags & SK_WIN_RESIZABLE) || !has_decor(w))
+        return;
+    if (snap == SKD_SNAP_MAX) {
+        if (!w->maximized)
+            wm_toggle_maximize(w);
+        return;
+    }
+    if (snap == w->snap && !w->maximized)
+        return;
+    damage_window(w);
+    int cw, ch;
+    if (snap == SKD_SNAP_NONE) {
+        w->rect.x = w->restore_rect.x;
+        w->rect.y = w->restore_rect.y;
+        cw = w->restore_rect.w;
+        ch = w->restore_rect.h;
+    } else {
+        if (!w->snap && !w->maximized)
+            w->restore_rect = w->rect;
+        sk_rect b = snap_box(snap);
+        cw = SK_MAX(b.w - 2 * SK_BORDER, w->min_w);
+        ch = SK_MAX(b.h - SK_TITLE_H - SK_BORDER, w->min_h);
+        w->rect.x = b.x + SK_BORDER;
+        w->rect.y = b.y + SK_TITLE_H;
+        /* 窗口的最小尺寸比半个屏幕还大时，右半边的窗口往左伸，不要伸出屏幕 */
+        if (cw > b.w - 2 * SK_BORDER)
+            w->rect.x = SK_MAX(SK_BORDER, SK_MIN(w->rect.x, rect_right(skd_work_area()) - SK_BORDER - cw));
+        if (ch > b.h - SK_TITLE_H - SK_BORDER)
+            w->rect.y = SK_MAX(SK_TITLE_H, SK_MIN(w->rect.y, rect_bottom(skd_work_area()) - SK_BORDER - ch));
+    }
+    w->snap = snap;
+    w->maximized = 0;
+    w->anchor_r_on = w->anchor_b_on = 0;
+    server_send_configure(w->client, w->id, cw, ch);
+    damage_window(w);
+}
+
+/* 显示桌面：最小化所有窗口；再来一次把刚才那些还原（中间开过新窗口的话，重新最小化） */
+void wm_toggle_show_desktop(void)
+{
+    int visible = 0;
+    for (int i = 0; i < g_nz; i++)
+        visible += is_visible(g_z[i]) && !(g_z[i]->flags & (SK_WIN_DIALOG | SK_WIN_NO_DECOR));
+    if (visible) {
+        g_npeek = 0;
+        skd_window *all[SKD_MAX_WINDOWS];
+        int n = g_nz;
+        memcpy(all, g_z, (size_t)n * sizeof all[0]);
+        for (int i = 0; i < n; i++)
+            if (is_visible(all[i]) && !(all[i]->flags & (SK_WIN_DIALOG | SK_WIN_NO_DECOR))) {
+                g_peek[g_npeek++] = all[i]->id;
+                wm_minimize(all[i]);
+            }
+        wm_set_focus(NULL);
+    } else {
+        int n = g_npeek;
+        g_npeek = 0;
+        for (int i = 0; i < n; i++)
+            wm_activate(wm_find(g_peek[i]));      /* 从底到顶，层叠顺序和原来一样 */
+    }
+    g_anim.on = 0;       /* 一次动好几个窗口，线框动画反而乱 */
+}
+
+void wm_theme_changed(void)
+{
+    for (int i = 0; i < g_nz; i++)
+        g_z[i]->frame_valid = 0;
+}
+
+/* ====================================================================== */
+/*                            线框动画                                      */
+/* ====================================================================== */
+
+/* 最小化/还原时，一个铅笔线框在窗口和任务栏按钮之间飞过去：告诉用户“窗口去了那里”。
+ * 只画四条边、只重新合成这四条边经过的地方，在很慢的网页版里也不拖后腿。 */
+static void damage_box_edges(sk_rect b)
+{
+    const int m = 4;
+    comp_damage(sk_rect_make(b.x - m, b.y - m, b.w + 2 * m, 2 * m));
+    comp_damage(sk_rect_make(b.x - m, rect_bottom(b) - m, b.w + 2 * m, 2 * m));
+    comp_damage(sk_rect_make(b.x - m, b.y - m, 2 * m, b.h + 2 * m));
+    comp_damage(sk_rect_make(rect_right(b) - m, b.y - m, 2 * m, b.h + 2 * m));
+}
+
+static void anim_start(sk_rect from, sk_rect to, uint32_t seed)
+{
+    if (g_anim.on)
+        damage_box_edges(g_anim.cur);
+    g_anim.on = 0;
+    if (sk_rect_empty(from) || sk_rect_empty(to))
+        return;
+    g_anim.on = 1;
+    g_anim.from = g_anim.cur = from;
+    g_anim.to = to;
+    g_anim.seed = seed;
+    g_anim.t0 = skd_now_ms();
+}
+
+int wm_anim_timeout_ms(void) { return g_anim.on ? 16 : -1; }
+
+void wm_anim_tick(void)
+{
+    if (!g_anim.on)
+        return;
+    damage_box_edges(g_anim.cur);
+    uint64_t t = skd_now_ms() - g_anim.t0;
+    if (t >= ANIM_MS) {
+        g_anim.on = 0;
+        return;
+    }
+    float u = (float)t / ANIM_MS;
+    u = 1 - (1 - u) * (1 - u);               /* 先快后慢 */
+    sk_rect a = g_anim.from, b = g_anim.to;
+    g_anim.cur = sk_rect_make(a.x + (int)((float)(b.x - a.x) * u), a.y + (int)((float)(b.y - a.y) * u),
+                              a.w + (int)((float)(b.w - a.w) * u), a.h + (int)((float)(b.h - a.h) * u));
+    damage_box_edges(g_anim.cur);
+}
+
+static void paint_anim(sk_canvas *dst)
+{
+    sk_rect b = g_anim.cur;
+    float x0 = (float)b.x, y0 = (float)b.y, x1 = (float)rect_right(b), y1 = (float)rect_bottom(b);
+    sk_color ink = SK_WITH_ALPHA(SK_INK, 0xB0);
+    sk_line_aa(dst, x0 - 2, y0, x1 + 1, y0 + 1, 1.8f, ink);
+    sk_line_aa(dst, x1, y0 - 1, x1 - 1, y1 + 2, 1.8f, ink);
+    sk_line_aa(dst, x1 + 2, y1, x0 - 1, y1 - 1, 1.8f, ink);
+    sk_line_aa(dst, x0, y1 + 1, x0 + 1, y0 - 2, 1.8f, ink);
 }
 
 void wm_request_close(skd_window *w)
@@ -751,7 +931,7 @@ static void dashed_line(sk_canvas *dst, sk_rect clip, float x1, float y1, float 
     st.roughness = 0.9f;
     st.bowing = 0.4f;
     st.stroke_width = 1.7f;
-    st.stroke = SK_RGBA(0x2B, 0x2B, 0x2B, 0xD0);
+    st.stroke = SK_WITH_ALPHA(SK_INK, 0xD0);
     st.double_stroke = 0;
     float len = (x2 - x1) + (y2 - y1);   /* 只有水平或竖直线 */
     const float dash = 11, gap = 6;
@@ -772,6 +952,20 @@ static void dashed_line(sk_canvas *dst, sk_rect clip, float x1, float y1, float 
 
 void wm_paint_overlay(sk_canvas *dst, sk_rect r)
 {
+    if (g_anim.on)
+        paint_anim(dst);
+    if (g_ps == P_MOVE && g_grab && g_snap_preview) {
+        /* 贴边预览：一片淡淡的主题色 + 虚线框 */
+        sk_rect box = sk_rect_inset(snap_box(g_snap_preview), 8, 8);
+        sk_rect in = sk_rect_intersect(box, r);
+        if (!sk_rect_empty(in))
+            sk_fill_rect(dst, in, SK_WITH_ALPHA(g_grab->accent, 0x30));
+        float ax = (float)box.x, ay = (float)box.y, bx = (float)rect_right(box), by = (float)rect_bottom(box);
+        dashed_line(dst, r, ax, ay, bx, ay, g_grab->seed + 1);
+        dashed_line(dst, r, ax, by, bx, by, g_grab->seed + 2);
+        dashed_line(dst, r, ax, ay, ax, by, g_grab->seed + 3);
+        dashed_line(dst, r, bx, ay, bx, by, g_grab->seed + 4);
+    }
     if (g_ps != P_RESIZE || !g_grab)
         return;
     sk_rect b = outline_box();
@@ -789,7 +983,7 @@ void wm_paint_overlay(sk_canvas *dst, sk_rect r)
     int tx, ty;
     sk_rect tr = outline_label(txt, sizeof txt, &tx, &ty);
     if (!sk_rect_empty(sk_rect_intersect(tr, r))) {
-        sk_fill_rect(dst, tr, SK_RGBA(0xFF, 0xFD, 0xF7, 0xE0));
+        sk_fill_rect(dst, tr, SK_WITH_ALPHA(SK_PAPER, 0xE0));
         sk_draw_text(dst, sk_font_get(SK_FONT_UI), tx, ty, txt, SK_INK_SOFT);
     }
 }
@@ -821,25 +1015,28 @@ static skd_window *hit_test(int x, int y, int *hit, int *btn, int *rsmode)
             }
         sk_rect box = frame_box(w);
         /* 缩放抓手比边框稍微宽一点（往外多 3px），边框只有 6px，太细不好抓 */
-        sk_rect grab = sk_rect_make(box.x, box.y, box.w + 3, box.h + 3);
-        if (!sk_rect_contains(grab, x, y))
+        if (!sk_rect_contains(sk_rect_inset(box, -3, -3), x, y))
             continue;
         if ((w->flags & SK_WIN_RESIZABLE) && !w->maximized) {
-            int right = x >= rect_right(w->rect), bottom = y >= rect_bottom(w->rect);
-            if ((right && y >= rect_bottom(w->rect) - RESIZE_GRIP) ||
-                (bottom && x >= rect_right(w->rect) - RESIZE_GRIP)) {
-                *hit = HIT_RESIZE;
-                *rsmode = RS_RIGHT | RS_BOTTOM;
-                return w;
+            int m = 0;
+            if (x >= rect_right(w->rect)) m |= RS_RIGHT;
+            if (x < w->rect.x)            m |= RS_LEFT;
+            if (y >= rect_bottom(w->rect)) m |= RS_BOTTOM;
+            if (y < box.y + 4)            m |= RS_TOP;      /* 标题栏最上面 4px */
+            /* 标题栏两端的左右边框归标题栏（拖动窗口），除非已经在最上面那几像素 */
+            if (y < w->rect.y && !(m & RS_TOP))
+                m = 0;
+            /* 靠近角上时两个方向一起改 */
+            if (m & (RS_LEFT | RS_RIGHT)) {
+                if (y >= rect_bottom(w->rect) - RESIZE_GRIP) m |= RS_BOTTOM;
             }
-            if (right && y >= w->rect.y) {
-                *hit = HIT_RESIZE;
-                *rsmode = RS_RIGHT;
-                return w;
+            if (m & (RS_TOP | RS_BOTTOM)) {
+                if (x < w->rect.x + RESIZE_GRIP) m |= RS_LEFT;
+                else if (x >= rect_right(w->rect) - RESIZE_GRIP) m |= RS_RIGHT;
             }
-            if (bottom && x >= w->rect.x) {
+            if (m) {
                 *hit = HIT_RESIZE;
-                *rsmode = RS_BOTTOM;
+                *rsmode = m;
                 return w;
             }
         }
@@ -859,6 +1056,15 @@ static void send_mouse(skd_window *w, uint32_t kind, uint32_t button, int wheel,
 {
     server_send_mouse(w->client, w->id, kind, g_px - w->rect.x, g_py - w->rect.y, g_btns,
                       button, wheel, clicks, input_modifiers());
+}
+
+static int resize_cursor(int m)
+{
+    if (!(m & (RS_TOP | RS_BOTTOM)))
+        return SK_CURSOR_RESIZE_H;
+    if (!(m & (RS_LEFT | RS_RIGHT)))
+        return SK_CURSOR_RESIZE_V;
+    return !!(m & RS_LEFT) == !!(m & RS_TOP) ? SK_CURSOR_RESIZE : SK_CURSOR_RESIZE_NE;
 }
 
 /* 空闲时（没按按钮）根据指针位置更新：ENTER/LEAVE、内容区 MOVE、标题栏按钮悬停、光标形状 */
@@ -898,7 +1104,7 @@ static void update_hover(int x, int y)
     if (hit == HIT_CONTENT)
         cursor_set_shape(w->cursor);
     else if (hit == HIT_RESIZE)
-        cursor_set_shape(SK_CURSOR_RESIZE);
+        cursor_set_shape(resize_cursor(rsmode));
     else
         cursor_set_shape(SK_CURSOR_ARROW);
 }
@@ -909,10 +1115,22 @@ void wm_refresh_cursor(void)
         update_hover(g_px, g_py);
 }
 
+static void set_snap_preview(int snap)
+{
+    if (snap == g_snap_preview)
+        return;
+    if (g_snap_preview)
+        comp_damage(snap_box(g_snap_preview));
+    g_snap_preview = snap;
+    if (snap)
+        comp_damage(snap_box(snap));
+}
+
 void wm_cancel_grabs(void)
 {
     if (g_ps == P_RESIZE)
         damage_outline();
+    set_snap_preview(SKD_SNAP_NONE);
     if (g_ps == P_MOVE || g_ps == P_RESIZE || g_ps == P_BUTTON) {
         g_ps = g_btns ? P_SWALLOW : P_IDLE;
         g_grab = NULL;
@@ -943,14 +1161,16 @@ static void do_move(int x, int y)
             return;
         g_drag_started = 1;
         cursor_set_shape(SK_CURSOR_MOVE);
-        if (w->maximized) {
-            /* 拖动最大化的窗口 = 先还原大小，指针保持在标题栏上相同比例的位置 */
-            w->maximized = 0;
+        if (w->maximized || w->snap) {
+            /* 拖动最大化/贴边的窗口 = 先还原大小，指针保持在标题栏上相同比例的位置 */
+            w->maximized = w->snap = 0;
             int rw = w->restore_rect.w;
             g_drag_dx = (int)((long)g_drag_dx * rw / SK_MAX(w->rect.w, 1));
             server_send_configure(w->client, w->id, w->restore_rect.w, w->restore_rect.h);
         }
     }
+    if (w->flags & SK_WIN_RESIZABLE)
+        set_snap_preview(snap_at(x, y));
     int nx = x - g_drag_dx, ny = y - g_drag_dy;
     if (nx == w->rect.x && ny == w->rect.y)
         return;
@@ -969,6 +1189,10 @@ static void do_resize(int x, int y)
         nw = g_rs_w0 + (x - g_press_x);
     if (g_rs_mode & RS_BOTTOM)
         nh = g_rs_h0 + (y - g_press_y);
+    if (g_rs_mode & RS_LEFT)
+        nw = g_rs_w0 - (x - g_press_x);
+    if (g_rs_mode & RS_TOP)       /* 标题栏不能拖出屏幕上边 */
+        nh = SK_MIN(g_rs_h0 - (y - g_press_y), g_rs_y0 + g_rs_h0 - SK_TITLE_H);
     nw = SK_CLAMP(nw, SK_MAX(w->min_w, 1), SK_MAX_WIN_SIZE);
     nh = SK_CLAMP(nh, SK_MAX(w->min_h, 1), SK_MAX_WIN_SIZE);
     if (nw == g_rs_rect.w && nh == g_rs_rect.h)
@@ -976,6 +1200,10 @@ static void do_resize(int x, int y)
     damage_outline();
     g_rs_rect.w = nw;
     g_rs_rect.h = nh;
+    if (g_rs_mode & RS_LEFT)
+        g_rs_rect.x = g_rs_x0 + g_rs_w0 - nw;
+    if (g_rs_mode & RS_TOP)
+        g_rs_rect.y = g_rs_y0 + g_rs_h0 - nh;
     damage_outline();
 }
 
@@ -1099,7 +1327,9 @@ static void press(uint32_t button)
             g_rs_h0 = w->rect.h;
             g_press_x = x;
             g_press_y = y;
-            cursor_set_shape(SK_CURSOR_RESIZE);
+            g_rs_x0 = w->rect.x;
+            g_rs_y0 = w->rect.y;
+            cursor_set_shape(resize_cursor(rsmode));
             damage_outline();
         } else {
             g_ps = P_SWALLOW;
@@ -1121,14 +1351,24 @@ static void release(uint32_t button)
         if (g_btns)
             return;
         break;
-    case P_MOVE:
+    case P_MOVE: {
+        int snap = g_snap_preview;
+        set_snap_preview(SKD_SNAP_NONE);
+        if (g_grab && snap) {
+            wm_snap(g_grab, snap);
+        }
         break;
+    }
     case P_RESIZE:
         if (g_grab) {
             damage_outline();
             skd_window *w = g_grab;
             if (g_rs_rect.w != w->rect.w || g_rs_rect.h != w->rect.h) {
-                w->maximized = 0;
+                w->maximized = w->snap = 0;
+                w->anchor_r_on = (g_rs_mode & RS_LEFT) != 0;
+                w->anchor_r = rect_right(g_rs_rect);
+                w->anchor_b_on = (g_rs_mode & RS_TOP) != 0;
+                w->anchor_b = rect_bottom(g_rs_rect);
                 /* 新尺寸告诉客户端；它会建新缓冲区、重画、ATTACH，那时窗口才真正变大小 */
                 server_send_configure(w->client, w->id, g_rs_rect.w, g_rs_rect.h);
             }
@@ -1187,14 +1427,16 @@ void wm_pointer_button(uint32_t button, int pressed)
 
 void wm_pointer_wheel(int delta)
 {
-    if (splash_active() || menu_is_open())
+    if (splash_active() || menu_wheel(delta))
         return;
     if (g_ps == P_CONTENT && g_grab) {
         send_mouse(g_grab, SK_MOUSE_WHEEL, 0, delta, 0);
         return;
     }
-    if (taskbar_contains(g_px, g_py))
+    if (taskbar_contains(g_px, g_py)) {
+        taskbar_wheel(g_px, g_py, delta);
         return;
+    }
     int hit, btn, rsmode;
     skd_window *w = hit_test(g_px, g_py, &hit, &btn, &rsmode);
     if (w && hit == HIT_CONTENT)
@@ -1293,7 +1535,55 @@ static int global_shortcut(uint32_t keycode, uint32_t mods)
         launch_app("ai", NULL);
         return 1;
     }
-    if (ctrl && !alt && keycode == KEY_ESC) {
+    /* 窗口摆放：Super+方向键。浏览器里 Windows 键会被宿主系统拿走，所以 Ctrl+Alt+方向键 也行 */
+    if ((mods & SK_MOD_SUPER) || (ctrl && alt)) {
+        skd_window *w = g_focus;
+        switch (keycode) {
+        case KEY_LEFT:
+            if (w) wm_snap(w, w->snap == SKD_SNAP_RIGHT ? SKD_SNAP_NONE : SKD_SNAP_LEFT);
+            return 1;
+        case KEY_RIGHT:
+            if (w) wm_snap(w, w->snap == SKD_SNAP_LEFT ? SKD_SNAP_NONE : SKD_SNAP_RIGHT);
+            return 1;
+        case KEY_UP:
+            if (w) wm_snap(w, w->snap == SKD_SNAP_LEFT ? SKD_SNAP_TL : w->snap == SKD_SNAP_RIGHT ? SKD_SNAP_TR
+                              : w->snap == SKD_SNAP_BL ? SKD_SNAP_LEFT : w->snap == SKD_SNAP_BR ? SKD_SNAP_RIGHT
+                              : SKD_SNAP_MAX);
+            return 1;
+        case KEY_DOWN:
+            if (!w)
+                return 1;
+            if (w->maximized)
+                wm_toggle_maximize(w);
+            else if (w->snap == SKD_SNAP_LEFT || w->snap == SKD_SNAP_RIGHT)
+                wm_snap(w, w->snap == SKD_SNAP_LEFT ? SKD_SNAP_BL : SKD_SNAP_BR);
+            else if (w->snap)
+                wm_snap(w, SKD_SNAP_NONE);
+            else
+                wm_minimize(w);
+            return 1;
+        case KEY_D:
+            wm_toggle_show_desktop();
+            return 1;
+        case KEY_E:
+            launch_app("files", NULL);
+            return 1;
+        default:
+            break;
+        }
+    }
+    if (keycode == KEY_VOLUMEUP || keycode == KEY_VOLUMEDOWN || keycode == KEY_MUTE) {
+        char msg[48];
+        if (keycode == KEY_MUTE)
+            settings_toggle_mute();
+        else
+            settings_set_volume(settings_volume() + (keycode == KEY_VOLUMEUP ? 5 : -5));
+        snprintf(msg, sizeof msg, settings_volume() ? "音量 %d" : "静音", settings_volume());
+        menu_toast(msg, 1200);
+        return 1;
+    }
+    /* Ctrl+Alt+S（搜索）：Windows 上 Ctrl+Esc 会打开宿主机自己的开始菜单，浏览器收不到 */
+    if ((ctrl && !alt && keycode == KEY_ESC) || (ctrl && alt && keycode == KEY_S)) {
         menu_toggle_start();
         return 1;
     }
@@ -1369,7 +1659,7 @@ void wm_key(uint32_t keycode, uint32_t state, uint32_t mods, uint32_t cp)
         swallow_set(keycode, 1);
         return;
     }
-    if (menu_is_open() && menu_key(keycode, state, mods))
+    if (menu_is_open() && menu_key(keycode, state, mods, cp))
         return;
     if (g_focus)
         server_send_key(g_focus->client, g_focus->id, keycode, state, mods, cp);

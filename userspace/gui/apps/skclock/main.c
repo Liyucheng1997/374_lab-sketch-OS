@@ -80,8 +80,8 @@ static const struct {
     float len, tail, width;
     sk_color color;
 } hand_style[NHANDS] = {
-    [HAND_HOUR]   = { 0.50f, 0.10f, 4.4f, SK_INK },
-    [HAND_MINUTE] = { 0.74f, 0.12f, 3.0f, SK_INK },
+    [HAND_HOUR]   = { 0.50f, 0.10f, 4.4f, SK_GRAPHITE },
+    [HAND_MINUTE] = { 0.74f, 0.12f, 3.0f, SK_GRAPHITE },
     [HAND_SECOND] = { 0.80f, 0.20f, 1.6f, SK_RED },
 };
 
@@ -329,7 +329,7 @@ static void draw_hands(sk_canvas *c, const clock_app *k)
         hand_points(k, i, k->ang[i], &x1, &y1, &x2, &y2);
         /* 种子只和“哪根针”有关，和角度无关：同一时刻重画多少次都一模一样 */
         sk_style_pencil(&s, sk_hash_u32(HAND_SEED, (uint32_t)i));
-        s.stroke = hand_style[i].color;
+        s.stroke = sk_theme_adapt(hand_style[i].color);
         s.stroke_width = hand_width(k, i);
         s.roughness = 0.6f;
         s.bowing = 0.6f;
@@ -706,6 +706,11 @@ static int on_event(sk_window *win, const sk_event *e, void *user)
 {
     (void)win;
     clock_app *k = user;
+    if (e->type == SK_EVENT_THEME) {           /* 缓存的表盘是用旧颜色画的 */
+        sk_canvas_free(k->cache);
+        k->cache = NULL;
+        return 1;
+    }
     if (e->type != SK_EVENT_KEY || e->key.state == 0 || k->page != 1 ||
         (e->key.modifiers & (SK_MOD_CTRL | SK_MOD_ALT | SK_MOD_SUPER)))
         return 0;

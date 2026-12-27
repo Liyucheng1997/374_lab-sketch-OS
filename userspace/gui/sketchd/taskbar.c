@@ -30,9 +30,11 @@
 #define TASK_GAP    8
 #define METER_W     78
 #define CLOCK_W     64
+#define VOL_BTN_W   32
+#define PEEK_W      12      /* 最右边的“显示桌面”窄条 */
 #define MAX_TASKS   32
 
-enum { T_NONE = -1, T_START = -2, T_CLOCK = -3 };
+enum { T_NONE = -1, T_START = -2, T_CLOCK = -3, T_VOLUME = -4, T_PEEK = -5 };
 
 static sk_canvas *g_tb;          /* 图层：宽 = 屏幕宽，高 = 任务栏 + 撕纸边 */
 static int        g_w, g_h;      /* 屏幕尺寸 */
@@ -55,10 +57,12 @@ static int        g_have_prev;
 
 static int btn_y(void) { return g_body + (SKD_TASKBAR_H - BTN_H) / 2; }
 static sk_rect start_rect(void) { return sk_rect_make(8, btn_y(), START_W, BTN_H); }
-static sk_rect clock_rect(void) { return sk_rect_make(g_w - CLOCK_W - 8, btn_y(), CLOCK_W, BTN_H); }
+static sk_rect clock_rect(void) { return sk_rect_make(g_w - PEEK_W - CLOCK_W - 4, btn_y(), CLOCK_W, BTN_H); }
+static sk_rect peek_rect(void) { return sk_rect_make(g_w - PEEK_W, g_body, PEEK_W, SKD_TASKBAR_H); }
+static sk_rect volume_rect(void) { return sk_rect_make(clock_rect().x - VOL_BTN_W - 4, btn_y(), VOL_BTN_W, BTN_H); }
 static sk_rect meter_rect(int which)
 {
-    return sk_rect_make(g_w - CLOCK_W - 16 - (2 - which) * (METER_W + 6), btn_y(), METER_W, BTN_H);
+    return sk_rect_make(volume_rect().x - 4 - (2 - which) * (METER_W + 6), btn_y(), METER_W, BTN_H);
 }
 static int tasks_right(void) { return meter_rect(0).x - 14; }
 static sk_rect tasks_area(void) { return sk_rect_make(TASK_X0 - 4, g_body, tasks_right() - TASK_X0 + 8, SKD_TASKBAR_H); }
@@ -118,9 +122,9 @@ static void paint_paper(sk_canvas *c, sk_rect r)
     /* 撕口的铅笔线：深一点的折线，下面再画一道很淡的“纸纤维”线 */
     for (int i = 0; i + 1 < n; i++) {
         sk_line_aa(c, edge[i].x, edge[i].y, edge[i + 1].x, edge[i + 1].y, 1.2f,
-                   SK_RGBA(0x5C, 0x5C, 0x5C, 0xB0));
+                   SK_WITH_ALPHA(SK_INK_SOFT, 0xB0));
         sk_line_aa(c, edge[i].x, edge[i].y + 2.2f, edge[i + 1].x, edge[i + 1].y + 2.2f, 1.0f,
-                   SK_RGBA(0xFF, 0xFF, 0xFF, 0x70));
+                   SK_RGBA(0xFF, 0xFF, 0xFF, SK_IS_DARK ? 0x18 : 0x70));
     }
 }
 
@@ -136,17 +140,19 @@ static void paint_note(sk_canvas *c, sk_rect r, sk_color tint, int focused, int 
     s.stroke = faded ? SK_INK_FAINT : (focused ? SK_INK : SK_INK_SOFT);
     s.fill_style = SK_FILL_SOLID;
     int amount = faded ? 30 : (focused ? 150 : (hover ? 110 : 75));
+    if (SK_IS_DARK)
+        amount = amount * 5 / 9;         /* 黑板上字是浅色的：底色不能太亮 */
     s.fill = sk_mix(SK_PAPER, tint, amount);
     /* 下边和右边的一道阴影，像贴在纸上微微翘起 */
     sk_line_aa(c, (float)r.x + 3, (float)(r.y + r.h) + 1.5f, (float)(r.x + r.w) + 1, (float)(r.y + r.h) + 1.5f,
-               1.6f, SK_RGBA(0x5C, 0x5C, 0x5C, 0x50));
+               1.6f, SK_WITH_ALPHA(SK_INK_SOFT, 0x50));
     sk_rough_rect(c, (float)r.x, (float)r.y, (float)r.w, (float)r.h, &s);
     if (focused)
         sk_marker_highlight(c, sk_rect_make(r.x + 26, r.y + r.h - 11, r.w - 34, 8), SK_HIGHLIGHT, seed + 9);
     if (!faded) {
         sk_rect tape = sk_rect_make(r.x - 4, r.y - 3, 16, 7);
-        sk_fill_rect(c, tape, SK_RGBA(0xFF, 0xFF, 0xF0, 0xA0));
-        sk_rect_outline(c, tape, SK_RGBA(0xA0, 0xA0, 0xA0, 0x60));
+        sk_fill_rect(c, tape, SK_RGBA(0xFF, 0xFF, 0xF0, SK_IS_DARK ? 0x38 : 0xA0));
+        sk_rect_outline(c, tape, SK_WITH_ALPHA(SK_INK_FAINT, 0x60));
     }
 }
 
@@ -160,7 +166,7 @@ static void paint_start(sk_canvas *c)
     s.seed = TB_SEED + 1;
     s.stroke_width = 1.7f;
     s.fill_style = SK_FILL_HACHURE;
-    s.fill = on ? SK_ORANGE : SK_YELLOW;
+    s.fill = SK_WITH_ALPHA(on ? SK_ORANGE : SK_YELLOW, SK_IS_DARK ? 0x58 : 0xFF);
     s.hachure_gap = on ? 3.5f : (hover ? 4.0f : 5.0f);
     s.hachure_angle = -41;
     s.fill_weight = 1.3f;
@@ -224,6 +230,32 @@ static void paint_clock(sk_canvas *c)
                            SK_RGBA(0x4A, 0x7B, 0xD0, 0xA0), 1.6f, TB_SEED + 30);
 }
 
+static void paint_volume(sk_canvas *c)
+{
+    sk_rect r = volume_rect();
+    if (g_hover == T_VOLUME || g_pressed == T_VOLUME)
+        sk_marker_highlight(c, sk_rect_inset(r, 1, 6), SK_HIGHLIGHT, TB_SEED + 41);
+    sk_draw_icon(c, settings_volume() ? SK_ICON_SOUND : SK_ICON_MUTE, r.x + 4, r.y + 4, 24, TB_SEED + 40);
+}
+
+/* “显示桌面”：一条竖着的铅笔线把最右边隔成窄窄的一条，悬停时涂上排线 */
+static void paint_peek(sk_canvas *c)
+{
+    sk_rect r = peek_rect();
+    sk_rough_style s;
+    sk_style_pencil(&s, TB_SEED + 45);
+    s.stroke = SK_INK_FAINT;
+    s.double_stroke = 0;
+    sk_rough_line(c, (float)r.x + 1, (float)r.y + 6, (float)r.x + 1, (float)(r.y + r.h - 6), &s);
+    if (g_hover == T_PEEK || g_pressed == T_PEEK) {
+        s.stroke_width = 0;
+        s.fill_style = SK_FILL_HACHURE;
+        s.fill = SK_BLUE;
+        s.hachure_gap = 4;
+        sk_rough_rect(c, (float)r.x + 3, (float)r.y + 5, (float)r.w - 4, (float)r.h - 10, &s);
+    }
+}
+
 static void layout_tasks(void)
 {
     skd_window *wins[MAX_TASKS];
@@ -263,6 +295,10 @@ static void render(sk_rect r)
             paint_meter(g_tb, i);
     if (intersects(sk_rect_inset(clock_rect(), -4, -4), r))
         paint_clock(g_tb);
+    if (intersects(sk_rect_inset(volume_rect(), -4, -4), r))
+        paint_volume(g_tb);
+    if (intersects(peek_rect(), r))
+        paint_peek(g_tb);
     sk_reset_clip(g_tb);
 }
 
@@ -295,6 +331,22 @@ void taskbar_windows_changed(void)
     comp_damage(to_screen(tasks_area()));
 }
 
+void taskbar_volume_changed(void) { refresh(sk_rect_inset(volume_rect(), -4, -4)); }
+
+void taskbar_redraw(void)
+{
+    if (g_tb)
+        refresh(sk_rect_make(0, 0, g_tb->w, g_tb->h));
+}
+
+sk_rect taskbar_window_rect(uint32_t win)
+{
+    for (int i = 0; i < g_ntasks; i++)
+        if (g_tasks[i].win == win)
+            return to_screen(g_tasks[i].r);
+    return sk_rect_make(0, 0, 0, 0);
+}
+
 void taskbar_set_start_pressed(int on)
 {
     if (g_start_down == on)
@@ -314,6 +366,10 @@ static int target_at(int x, int y)
         return T_START;
     if (sk_rect_contains(clock_rect(), x, ly))
         return T_CLOCK;
+    if (sk_rect_contains(volume_rect(), x, ly))
+        return T_VOLUME;
+    if (sk_rect_contains(peek_rect(), x, ly))
+        return T_PEEK;
     for (int i = 0; i < g_ntasks; i++)
         if (sk_rect_contains(g_tasks[i].r, x, ly))
             return i;
@@ -326,6 +382,10 @@ static sk_rect target_rect(int t)
         return sk_rect_inset(start_rect(), -6, -6);
     if (t == T_CLOCK)
         return sk_rect_inset(clock_rect(), -4, -4);
+    if (t == T_VOLUME)
+        return sk_rect_inset(volume_rect(), -4, -4);
+    if (t == T_PEEK)
+        return peek_rect();
     if (t >= 0 && t < g_ntasks)
         return sk_rect_inset(g_tasks[t].r, -6, -6);
     return sk_rect_make(0, 0, 0, 0);
@@ -346,6 +406,14 @@ static void set_hover(int t)
 void taskbar_pointer_motion(int x, int y)
 {
     set_hover(x < 0 ? T_NONE : target_at(x, y));
+}
+
+int taskbar_wheel(int x, int y, int delta)
+{
+    if (target_at(x, y) != T_VOLUME)
+        return 0;
+    settings_set_volume(settings_volume() + (delta > 0 ? 5 : -5));
+    return 1;
 }
 
 void taskbar_pointer_down(int x, int y, uint32_t button)
@@ -370,15 +438,12 @@ void taskbar_pointer_up(int x, int y, uint32_t button)
     if (t == T_START) {
         menu_toggle_start();
     } else if (t == T_CLOCK) {
-        /* 点时钟：显示完整日期 */
-        static const char *const wd[] = { "日", "一", "二", "三", "四", "五", "六" };
-        time_t now = time(NULL);
-        struct tm tm;
-        localtime_r(&now, &tm);
-        char msg[64];
-        snprintf(msg, sizeof msg, "%d 年 %d 月 %d 日 星期%s", tm.tm_year + 1900, tm.tm_mon + 1,
-                 tm.tm_mday, wd[tm.tm_wday % 7]);
-        menu_toast(msg, 2500);
+        panel_toggle_calendar();
+    } else if (t == T_VOLUME) {
+        sk_rect r = volume_rect();
+        panel_toggle_volume(r.x + r.w / 2);
+    } else if (t == T_PEEK) {
+        wm_toggle_show_desktop();
     } else if (t >= 0) {
         skd_window *w = wm_find(g_tasks[t].win);
         if (!w)

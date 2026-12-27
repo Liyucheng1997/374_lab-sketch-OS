@@ -1,5 +1,5 @@
 #!/bin/bash
-# 图形应用（skai、skterm、skfiles、sknote、skpaint、skmon、skclock、skmusic、skabout）的自动化测试
+# 图形应用（skai、skterm、skfiles、sknote、skpaint、skmon、skclock、skmusic、skcalc、skmine、sk2048、skset、skabout）的自动化测试
 #
 #   bash tests/apps/run.sh                 编译全部用户态程序，运行 tests/apps/test_*.py
 #   bash tests/apps/run.sh sknote skterm   只测这几个应用
@@ -7,7 +7,7 @@
 #
 # 不需要 QEMU：应用是 32 位静态程序，宿主机直接运行；tools/mock_display.py 扮演显示服务器。
 # 截图保存在 $WORK/app-test-shots/<应用>/，测试结束后请打开看看（视觉效果也是测试的一部分）。
-# 环境变量：USERSPACE_BUILD=目录（默认 $WORK/build/apptest）
+# 环境变量：USERSPACE_BUILD=目录（默认 $WORK/build/apptest）；TEST_JOBS=同时测几个应用（默认 4）
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 source "$ROOT/scripts/env.sh"
@@ -36,12 +36,21 @@ fi
 log "编译用户态程序 → $B"
 make -C "$ROOT/userspace" CC="$SKCC" BUILD="$B" -j"$JOBS" all >/dev/null || die "编译失败"
 
+# 每个应用的测试互不相干（各用各的套接字、临时目录），同时跑几个；输出先存进文件，按顺序打印
 PASSED=(); FAILED=()
+LOGS="$(mktemp -d)"
+trap 'rm -rf "$LOGS"' EXIT
 for a in "${APPS[@]}"; do
     t="$ROOT/tests/apps/test_$a.py"
     [ -f "$t" ] || die "没有 $t"
+    while [ "$(jobs -rp | wc -l)" -ge "${TEST_JOBS:-4}" ]; do wait -n || true; done
+    ( python3 "$t" --bin "$B/bin" --out "$SHOTS/$a" "$@" > "$LOGS/$a.log" 2>&1; echo $? > "$LOGS/$a.rc" ) &
+done
+wait
+for a in "${APPS[@]}"; do
     log "测试 $a（截图 $SHOTS/$a）"
-    if python3 "$t" --bin "$B/bin" --out "$SHOTS/$a" "$@"; then PASSED+=("$a"); else FAILED+=("$a"); fi
+    cat "$LOGS/$a.log"
+    if [ "$(cat "$LOGS/$a.rc" 2>/dev/null)" = 0 ]; then PASSED+=("$a"); else FAILED+=("$a"); fi
 done
 
 echo

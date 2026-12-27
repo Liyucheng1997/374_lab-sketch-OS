@@ -19,15 +19,39 @@
 extern "C" {
 #endif
 
-/* ---------- 调色板 ---------- */
-#define SK_PAPER         SK_RGB(0xFF, 0xFD, 0xF7)  /* 窗口内容的纸 */
-#define SK_PAPER_DARK    SK_RGB(0xF4, 0xEF, 0xE1)  /* 次级面板、工具栏 */
-#define SK_DESK_PAPER    SK_RGB(0xFB, 0xF8, 0xEF)  /* 桌面方格纸底色 */
-#define SK_DESK_GRID     SK_RGB(0xDD, 0xE8, 0xF3)  /* 方格线 */
-#define SK_INK           SK_RGB(0x2B, 0x2B, 0x2B)  /* 主墨色（铅笔） */
-#define SK_INK_SOFT      SK_RGB(0x5C, 0x5C, 0x5C)  /* 次要文字 */
-#define SK_INK_FAINT     SK_RGB(0xA0, 0xA0, 0xA0)  /* 禁用、提示文字 */
-#define SK_SHADOW        SK_RGB(0xB4, 0xB4, 0xB4)  /* 排线阴影 */
+/* ---------- 调色板 ----------
+ * 中性色（纸、墨、阴影）随主题变化：白纸铅笔 / 黑板粉笔，所以它们是变量，不能用来初始化
+ * static 数组；彩色（蜡笔/粉笔）两种主题共用，在两种底色上都有足够的对比度。
+ * 切换主题 = 换一套中性色再重画，所有用这些名字画图的代码都不用改。 */
+typedef struct sk_palette {
+    sk_color paper, paper_dark, desk_paper, desk_grid;
+    sk_color ink, ink_soft, ink_faint, shadow;
+    sk_color highlight, focus, kraft;
+    sk_color ansi[16];                             /* 终端 16 色 */
+} sk_palette;
+extern const sk_palette *sk_pal;
+
+enum sk_theme_id { SK_THEME_PAPER = 0, SK_THEME_BOARD = 1, SK_THEME_COUNT };
+int  sk_theme_get(void);
+int  sk_theme_set(int theme);                      /* 返回 1 表示主题变了 */
+#define SK_IS_DARK (sk_theme_get() == SK_THEME_BOARD)
+/* 应用可能把某个中性色的“值”存了下来（例如标签的文字颜色）。画之前用它换算成当前主题里
+ * 对应的颜色；不是中性色就原样返回 */
+sk_color sk_theme_adapt(sk_color c);
+/* 用蜡笔色写字时用它：黑板上要提亮一些才看得清（排线、图标不需要） */
+sk_color sk_accent_ink(sk_color c);
+
+#define SK_PAPER         (sk_pal->paper)       /* 窗口内容的纸 */
+#define SK_PAPER_DARK    (sk_pal->paper_dark)  /* 次级面板、工具栏 */
+#define SK_DESK_PAPER    (sk_pal->desk_paper)  /* 桌面底色 */
+#define SK_DESK_GRID     (sk_pal->desk_grid)   /* 方格线 */
+#define SK_INK           (sk_pal->ink)         /* 主墨色（铅笔/粉笔） */
+#define SK_INK_SOFT      (sk_pal->ink_soft)    /* 次要文字 */
+#define SK_INK_FAINT     (sk_pal->ink_faint)   /* 禁用、提示文字 */
+#define SK_SHADOW        (sk_pal->shadow)      /* 排线阴影 */
+#define SK_HIGHLIGHT     (sk_pal->highlight)   /* 荧光笔（选中） */
+#define SK_FOCUS         (sk_pal->focus)       /* 焦点虚线 */
+#define SK_GRAPHITE      SK_RGB(0x2B, 0x2B, 0x2B)  /* 永远是深色的铅笔芯（光标、画板） */
 
 #define SK_BLUE          SK_RGB(0x4A, 0x7B, 0xD0)
 #define SK_RED           SK_RGB(0xE0, 0x60, 0x5A)
@@ -37,11 +61,9 @@ extern "C" {
 #define SK_PURPLE        SK_RGB(0x9B, 0x7B, 0xD4)
 #define SK_PINK          SK_RGB(0xF2, 0x8D, 0xB2)
 #define SK_TEAL          SK_RGB(0x3F, 0xB0, 0xA8)
-#define SK_HIGHLIGHT     SK_RGBA(0xF7, 0xE4, 0x63, 0x90)  /* 荧光笔（选中） */
-#define SK_FOCUS         SK_RGB(0x4A, 0x7B, 0xD0)         /* 焦点虚线 */
 
-/* 终端 16 色（ANSI 0..15），在纸色背景上可读 */
-extern const sk_color sk_ansi_palette[16];
+/* 终端 16 色（ANSI 0..15），在当前主题的底色上可读 */
+#define sk_ansi_palette (sk_pal->ansi)
 
 /* ---------- 预设样式 ---------- */
 /* 普通铅笔轮廓 */
@@ -103,6 +125,7 @@ enum sk_icon {
     SK_ICON_RECT, SK_ICON_CIRCLE, SK_ICON_FILL, SK_ICON_KERNEL, SK_ICON_CHIP,
     SK_ICON_MEMORY, SK_ICON_PROCESS, SK_ICON_SKETCH_LOGO, SK_ICON_BOOK, SK_ICON_REFRESH,
     SK_ICON_SEARCH, SK_ICON_MUSIC, SK_ICON_AI,
+    SK_ICON_CALC, SK_ICON_MINE, SK_ICON_2048, SK_ICON_SOUND, SK_ICON_MUTE,
     SK_ICON_COUNT
 };
 /* 在 (x,y) 为左上角、边长 size 的正方形里画图标 */

@@ -150,6 +150,7 @@ void sinit_shutdown(sd_kind how)
 
     CON_SAY("     - 同步缓存、卸载内存文件系统\n", "     - syncing caches, unmounting memory file systems\n");
     sync();
+    disk_teardown();
     mount_teardown();
     sync();
 

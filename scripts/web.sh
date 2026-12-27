@@ -127,6 +127,9 @@ gzip -t "$INITRD_IMG" 2>/dev/null || die "$INITRD_IMG 不是有效的 gzip 文�
 mkdir -p "$IMAGES"
 install_atomic "$KERNEL_IMG" "$IMAGES/bzImage"
 install_atomic "$INITRD_IMG" "$IMAGES/initramfs.cpio.gz"
+DISK_IMG="$OUT/disk.img.gz"
+[ -f "$DISK_IMG" ] || bash "$ROOT/scripts/disk.sh"
+install_atomic "$DISK_IMG" "$IMAGES/disk.img.gz"
 
 # manifest.json：网页先读它，确认镜像存在并显示大小；sha256 方便核对是哪一次构建
 python3 -I - "$IMAGES" "$V86_NPM_VERSION" "$KERNEL_VERSION" <<'PY' > "$IMAGES/manifest.json.tmp"
@@ -146,7 +149,7 @@ manifest = {
     "built": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
     "kernel_version": kver,
     "v86_version": v86_ver,
-    "files": {n: info(n) for n in ("bzImage", "initramfs.cpio.gz")},
+    "files": {n: info(n) for n in ("bzImage", "initramfs.cpio.gz", "disk.img.gz")},
 }
 json.dump(manifest, sys.stdout, ensure_ascii=False, indent=2)
 sys.stdout.write("\n")

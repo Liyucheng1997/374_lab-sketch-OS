@@ -5,6 +5,8 @@
  * 弹层的内容很少变化（悬停的菜单项变了才重画），重画时也只重画这一小块画布。
  *
  * 开始菜单做成一页“活页笔记本”：左边一排装订孔，红色页边线，每行下面一道淡蓝横线。
+ * 打开后直接打字就是搜索：能按拼音、拼音首字母或英文名找应用；也可以把打的字当作命令
+ * 在终端里运行，或者交给 AI 助手。
  */
 #define _GNU_SOURCE
 #include "sketchd.h"
@@ -15,17 +17,15 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #define MENU_SEED   0x3E7051A5u
-#define SHADOW      6
+#define SHADOW      SKD_POPUP_SHADOW
 
-typedef struct {
-    int        visible;
-    sk_rect    r;          /* 屏幕坐标 */
-    sk_canvas *c;
-} popup;
+typedef skd_popup popup;
 
-enum { ACT_APP = 0, ACT_REBOOT, ACT_POWEROFF, ACT_TERMINAL, ACT_WALLPAPER, ACT_ABOUT };
+enum { ACT_APP = 0, ACT_REBOOT, ACT_POWEROFF, ACT_TERMINAL, ACT_WALLPAPER, ACT_ABOUT, ACT_THEME, ACT_SETTINGS,
+       ACT_RUN, ACT_ASK };
 
 typedef struct {
     const char *label;     /* NULL = 分隔线 */
@@ -35,7 +35,7 @@ typedef struct {
     sk_rect     r;         /* 弹层内坐标 */
 } mitem;
 
-#define MAX_ITEMS (SKD_MAX_APPS + 6)
+#define MAX_ITEMS (SKD_MAX_APPS + 8)
 
 /* 当前打开的菜单（开始菜单或右键菜单，同一时间只有一个） */
 static popup g_menu;
@@ -44,6 +44,7 @@ static mitem g_items[MAX_ITEMS];
 static int   g_nitems;
 static int   g_sel = -1;          /* 悬停/键盘选中的项 */
 static int   g_pressed = -1;
+static char  g_query[64];         /* 开始菜单搜索框里的字 */
 
 /* 确认框 */
 static popup   g_confirm;
@@ -61,7 +62,7 @@ static int g_w, g_h;
 
 /* ---------- 弹层基础 ---------- */
 
-static int popup_alloc(popup *p, sk_rect r)
+int popup_alloc(popup *p, sk_rect r)
 {
     if (p->c && (p->c->w != r.w || p->c->h != r.h)) {
         sk_canvas_free(p->c);
@@ -79,7 +80,7 @@ static int popup_alloc(popup *p, sk_rect r)
     return 0;
 }
 
-static void popup_hide(popup *p)
+void popup_hide(popup *p)
 {
     if (!p->visible)
         return;
@@ -90,7 +91,7 @@ static void popup_hide(popup *p)
     p->c = NULL;
 }
 
-static void popup_blit(const popup *p, sk_canvas *dst, sk_rect r)
+void popup_blit(const popup *p, sk_canvas *dst, sk_rect r)
 {
     if (!p->visible || !p->c)
         return;
@@ -101,7 +102,7 @@ static void popup_blit(const popup *p, sk_canvas *dst, sk_rect r)
 }
 
 /* 一张手绘的纸片：右下方排线阴影 + 纸色实心 + 铅笔轮廓 */
-static void paper_card(sk_canvas *c, int w, int h, sk_color paper, uint32_t seed)
+void popup_paper(sk_canvas *c, int w, int h, sk_color paper, uint32_t seed)
 {
     sk_rough_style s;
     sk_rough_default(&s);
@@ -136,30 +137,89 @@ static void add_item(const char *label, int icon, int action, int app)
     m->app = app;
 }
 
-#define START_W      268
-#define START_HEAD   70
-#define START_ROW    36
+#define START_W      284
+#define START_HEAD   104
+#define START_ROW    33
 #define START_SEP    14
+#define START_FOOT   38
 #define CTX_W        190
 #define CTX_ROW      34
 
 static void render_menu(void);
 
-static void open_start(void)
+/* 键盘只能打英文字母（系统里没有输入法），所以给每个应用配上拼音和首字母。
+ * 表里没有的应用按 id 和程序名搜索 */
+static const char *app_keywords(const char *id)
 {
+    static const struct { const char *id, *words; } map[] = {
+        { "ai", "ai zhushou claude" }, { "terminal", "zhongduan zd shell mingling" }, { "files", "wenjian wj" },
+        { "notepad", "jishiben jsb bianji" }, { "paint", "huaban hb huatu" }, { "music", "yinyue yy" },
+        { "monitor", "xitong jianshiqi xtjsq jsq jincheng" }, { "clock", "shizhong sz miaobiao" },
+        { "about", "guanyu benji gybj" }, { "settings", "shezhi xitong sz xtsz zhuti" },
+        { "calc", "jisuanqi jsq calculator" }, { "mines", "saolei sl minesweeper youxi" },
+        { "g2048", "2048 youxi" },
+    };
+    for (size_t i = 0; i < SK_ARRAY_LEN(map); i++)
+        if (strcmp(map[i].id, id) == 0)
+            return map[i].words;
+    return "";
+}
+
+/* 关键词里有没有哪个词以 q 开头（不分大小写） */
+static int word_prefix(const char *words, const char *q)
+{
+    size_t n = strlen(q);
+    for (const char *p = words; *p; ) {
+        if (strncasecmp(p, q, n) == 0)
+            return 1;
+        p += strcspn(p, " ");
+        p += strspn(p, " ");
+    }
+    return 0;
+}
+
+static int app_matches(const skd_app *a, const char *q)
+{
+    const char *prog = strrchr(a->command, '/');
+    return word_prefix(a->id, q) || word_prefix(app_keywords(a->id), q) || (prog && word_prefix(prog + 1, q));
+}
+
+/* 按搜索框里的字重新列出菜单项（菜单本身的大小不变，搜索时下面留空行） */
+static void build_start_items(void)
+{
+    static char run_label[96], ask_label[96];
+    const char *q = g_query + strspn(g_query, " ");
     g_nitems = 0;
     for (int i = 0; i < apps_count(); i++)
-        add_item(apps_get(i)->name, apps_get(i)->icon, ACT_APP, i);
-    add_item(NULL, 0, 0, 0);
-    add_item("重新启动", SK_ICON_REBOOT, ACT_REBOOT, 0);
-    add_item("关机", SK_ICON_POWER, ACT_POWEROFF, 0);
-    int y = START_HEAD;
-    for (int i = 0; i < g_nitems; i++) {
-        int hgt = g_items[i].label ? START_ROW : START_SEP;
-        g_items[i].r = sk_rect_make(30, y, START_W - SHADOW - 40, hgt);
-        y += hgt;
+        if (!*q || app_matches(apps_get(i), q))
+            add_item(apps_get(i)->name, apps_get(i)->icon, ACT_APP, i);
+    if (*q) {
+        if (apps_find("terminal")) {
+            snprintf(run_label, sizeof run_label, "运行命令 %s", q);
+            add_item(run_label, SK_ICON_TERMINAL, ACT_RUN, 0);
+        }
+        if (apps_find("ai")) {
+            snprintf(ask_label, sizeof ask_label, "问 AI：%s", q);
+            add_item(ask_label, SK_ICON_AI, ACT_ASK, 0);
+        }
     }
-    int h = y + 16 + SHADOW;
+    int y = START_HEAD;
+    for (int i = 0; i < g_nitems; i++, y += START_ROW)
+        g_items[i].r = sk_rect_make(30, y, START_W - SHADOW - 40, START_ROW);
+    /* 最下面一行：重新启动、关机，左右各一半 */
+    y = START_HEAD + SK_MAX(apps_count(), 3) * START_ROW + START_SEP;
+    int half = (START_W - SHADOW - 40) / 2;
+    add_item("重新启动", SK_ICON_REBOOT, ACT_REBOOT, 0);
+    g_items[g_nitems - 1].r = sk_rect_make(30, y, half + 8, START_FOOT);
+    add_item("关机", SK_ICON_POWER, ACT_POWEROFF, 0);
+    g_items[g_nitems - 1].r = sk_rect_make(30 + half + 8, y, half - 8, START_FOOT);
+}
+
+static void open_start(void)
+{
+    g_query[0] = 0;
+    build_start_items();
+    int h = START_HEAD + SK_MAX(apps_count(), 3) * START_ROW + START_SEP + START_FOOT + 12 + SHADOW;
     sk_rect sr = taskbar_start_rect();
     int top = sr.y - 10 - h;
     if (top < 4)
@@ -172,12 +232,37 @@ static void open_start(void)
     taskbar_set_start_pressed(1);
 }
 
+/* 在搜索框里打字。返回 1 表示这个键被用掉了 */
+static int query_key(uint32_t keycode, uint32_t mods, uint32_t cp)
+{
+    size_t n = strlen(g_query);
+    if (keycode == KEY_BACKSPACE) {
+        if (n)
+            g_query[n - 1] = 0;
+    } else if (cp >= 0x20 && cp < 0x7F && !(mods & (SK_MOD_CTRL | SK_MOD_ALT | SK_MOD_SUPER))) {
+        if (n + 1 < sizeof g_query && (cp != ' ' || n)) {
+            g_query[n] = (char)cp;
+            g_query[n + 1] = 0;
+        }
+    } else {
+        return 0;
+    }
+    build_start_items();
+    g_pressed = -1;
+    g_sel = g_query[0] ? 0 : -1;       /* 第一个结果自动选中：打两个字母、回车，应用就开了 */
+    render_menu();
+    return 1;
+}
+
 static void open_context(int x, int y)
 {
     g_nitems = 0;
     add_item("打开终端", SK_ICON_TERMINAL, ACT_TERMINAL, 0);
     add_item("换一张纸", SK_ICON_PAINT, ACT_WALLPAPER, 0);
+    add_item(SK_IS_DARK ? "换成白纸铅笔" : "换成黑板粉笔", SK_ICON_BRUSH, ACT_THEME, 0);
     add_item(NULL, 0, 0, 0);
+    if (apps_find("settings"))
+        add_item("系统设置", SK_ICON_SETTINGS, ACT_SETTINGS, 0);
     add_item("关于本机", SK_ICON_ABOUT, ACT_ABOUT, 0);
     int yy = 10;
     for (int i = 0; i < g_nitems; i++) {
@@ -207,7 +292,7 @@ static void render_menu(void)
     int w = g_menu.r.w, h = g_menu.r.h;
     sk_reset_clip(c);
     sk_clear(c, SK_WITH_ALPHA(SK_DESK_PAPER, 0));
-    paper_card(c, w, h, SK_PAPER, MENU_SEED + (uint32_t)g_menu_is_start);
+    popup_paper(c, w, h, SK_PAPER, MENU_SEED + (uint32_t)g_menu_is_start);
     sk_font *ui = sk_font_get(SK_FONT_UI);
     if (g_menu_is_start) {
         /* 笔记本：装订孔 + 红色页边线 + 每行一道淡蓝横线 */
@@ -216,22 +301,43 @@ static void render_menu(void)
             sk_circle_aa(c, 13, (float)y, 4.2f, 1.0f, SK_INK_FAINT);
         }
         sk_vline(c, 26, 4, h - SHADOW - 5, sk_mix(SK_PAPER, SK_RED, 140));
-        sk_draw_icon(c, SK_ICON_SKETCH_LOGO, 36, 14, 40, MENU_SEED + 3);
+        sk_draw_icon(c, SK_ICON_SKETCH_LOGO, 36, 12, 38, MENU_SEED + 3);
         sk_font *tf = sk_font_get(SK_FONT_TITLE);
-        sk_draw_text(c, tf, 86, 36, "SketchOS", SK_INK);
-        sk_draw_text(c, ui, 86, 58, "手绘操作系统", SK_INK_SOFT);
-        sk_rough_underline(c, 84, 84 + (float)sk_text_width(tf, "SketchOS") + 6, 42,
+        sk_draw_text(c, tf, 84, 38, "SketchOS", SK_INK);
+        sk_rough_underline(c, 82, 82 + (float)sk_text_width(tf, "SketchOS") + 6, 44,
                            SK_RGBA(0xE0, 0x60, 0x5A, 0xB0), 1.6f, MENU_SEED + 4);
+        /* 搜索框：放大镜 + 打的字 + 光标 */
+        sk_rect box = sk_rect_make(34, 60, w - SHADOW - 46, 32);
+        sk_draw_textbox_frame(c, box, SK_STATE_FOCUSED, MENU_SEED + 5);
+        sk_draw_icon(c, SK_ICON_SEARCH, box.x + 7, box.y + 6, 20, MENU_SEED + 6);
+        int tx = box.x + 34, room = box.w - 44, qw = sk_text_width(ui, g_query);
+        sk_rect tr = sk_rect_make(tx, box.y, room, box.h);
+        if (g_query[0]) {
+            /* 太长时只露出末尾（正在打的那部分） */
+            sk_rect old = sk_push_clip(c, tr);
+            sk_draw_text(c, ui, qw > room ? tx + room - qw : tx, box.y + 21, g_query, SK_INK);
+            sk_pop_clip(c, old);
+        } else {
+            sk_draw_text_in_rect(c, ui, sk_rect_offset(tr, 5, 0), "打字搜索，或输入命令", SK_INK_FAINT, SK_ALIGN_LEFT);
+        }
+        int cx = tx + SK_MIN(qw, room) + 1;
+        sk_line_aa(c, (float)cx, (float)box.y + 7, (float)cx, (float)(box.y + box.h) - 8, 1.6f, SK_FOCUS);
+        int fy = START_HEAD + SK_MAX(apps_count(), 3) * START_ROW;
+        sk_draw_separator(c, 36, w - SHADOW - 12, fy + START_SEP / 2, MENU_SEED + 7);
     }
-    sk_color rule = sk_mix(SK_PAPER, SK_DESK_GRID, 200);
+    if (g_menu_is_start) {
+        sk_color rule = sk_mix(SK_PAPER, SK_DESK_GRID, 200);
+        if (SK_IS_DARK)
+            rule = sk_mix(SK_PAPER, SK_INK, 24);
+        for (int i = 1; i < SK_MAX(apps_count(), 3); i++)
+            sk_hline(c, 27, w - SHADOW - 4, START_HEAD + i * START_ROW - 1, rule);
+    }
     for (int i = 0; i < g_nitems; i++) {
         const mitem *m = &g_items[i];
         if (!m->label) {
             sk_draw_separator(c, m->r.x + 4, m->r.x + m->r.w - 4, m->r.y + m->r.h / 2, MENU_SEED + 50 + (uint32_t)i);
             continue;
         }
-        if (g_menu_is_start)
-            sk_hline(c, 27, w - SHADOW - 4, m->r.y + m->r.h - 1, rule);
         if (i == g_sel || i == g_pressed)
             sk_marker_highlight(c, sk_rect_inset(m->r, 0, 3), SK_HIGHLIGHT, MENU_SEED + 100 + (uint32_t)i);
         int isz = g_menu_is_start ? 26 : 22;
@@ -276,6 +382,10 @@ static void activate_item(int i)
     case ACT_TERMINAL:  launch_app("terminal", NULL); break;
     case ACT_WALLPAPER: desktop_cycle_wallpaper(); break;
     case ACT_ABOUT:     launch_app("about", NULL); break;
+    case ACT_THEME:     settings_toggle_theme(); break;
+    case ACT_SETTINGS:  launch_app("settings", NULL); break;
+    case ACT_RUN:       launch_app("terminal", g_query + strspn(g_query, " ")); break;
+    case ACT_ASK:       launch_app("ai", g_query + strspn(g_query, " ")); break;
     }
 }
 
@@ -302,7 +412,7 @@ static void render_confirm(void)
     sk_canvas *c = g_confirm.c;
     sk_reset_clip(c);
     sk_clear(c, SK_WITH_ALPHA(SK_DESK_PAPER, 0));
-    paper_card(c, CONF_W, CONF_H, SK_PAPER, MENU_SEED + 300);
+    popup_paper(c, CONF_W, CONF_H, SK_PAPER, MENU_SEED + 300);
     sk_draw_icon(c, g_confirm_reboot ? SK_ICON_REBOOT : SK_ICON_POWER, 24, 26, 44, MENU_SEED + 301);
     sk_font *tf = sk_font_get(SK_FONT_TITLE), *ui = sk_font_get(SK_FONT_UI);
     const char *q = g_confirm_reboot ? "确定要重新启动吗？" : "确定要关机吗？";
@@ -393,7 +503,7 @@ void menu_switcher_show(skd_window **wins, int n, int sel)
     if (popup_alloc(&g_switch, r) < 0)
         return;
     sk_canvas *c = g_switch.c;
-    paper_card(c, SW_W, h, SK_PAPER, MENU_SEED + 400);
+    popup_paper(c, SW_W, h, SK_PAPER, MENU_SEED + 400);
     sk_font *tf = sk_font_get(SK_FONT_TITLE), *ui = sk_font_get(SK_FONT_UI);
     sk_draw_text(c, tf, 22, 36, "切换窗口", SK_INK);
     sk_rough_underline(c, 20, 20 + (float)sk_text_width(tf, "切换窗口") + 6, 42,
@@ -426,11 +536,11 @@ void menu_toast(const char *text, int ms)
     if (popup_alloc(&g_toast, r) < 0)
         return;
     sk_canvas *c = g_toast.c;
-    paper_card(c, w, h, sk_mix(SK_PAPER, SK_YELLOW, 90), MENU_SEED + 500);
+    popup_paper(c, w, h, sk_mix(SK_PAPER, SK_YELLOW, SK_IS_DARK ? 45 : 90), MENU_SEED + 500);
     /* 顶上一条透明胶带 */
     sk_rect tape = sk_rect_make(w / 2 - 18, 0, 36, 9);
-    sk_fill_rect(c, tape, SK_RGBA(0xFF, 0xFF, 0xF4, 0xB0));
-    sk_rect_outline(c, tape, SK_RGBA(0xA0, 0xA0, 0xA0, 0x70));
+    sk_fill_rect(c, tape, SK_RGBA(0xFF, 0xFF, 0xF4, SK_IS_DARK ? 0x40 : 0xB0));
+    sk_rect_outline(c, tape, SK_WITH_ALPHA(SK_INK_FAINT, 0x70));
     sk_draw_icon(c, SK_ICON_PENCIL, 12, (h - SHADOW - 22) / 2 + 1, 22, MENU_SEED + 501);
     sk_draw_text_in_rect(c, ui, sk_rect_make(40, 2, w - SHADOW - 46, h - SHADOW - 4), text, SK_INK,
                          SK_ALIGN_LEFT);
@@ -456,21 +566,23 @@ void menu_tick(void)
 void menu_paint(sk_canvas *dst, sk_rect r)
 {
     popup_blit(&g_menu, dst, r);
+    panel_paint(dst, r);
     if (g_confirm.visible) {
         /* 模态确认框：整个屏幕蒙上一层很淡的铅笔灰，突出中间的问题 */
-        sk_fill_rect(dst, r, SK_RGBA(0x2B, 0x2B, 0x2B, 0x38));
+        sk_fill_rect(dst, r, SK_RGBA(0x18, 0x1C, 0x1B, SK_IS_DARK ? 0x80 : 0x38));
         popup_blit(&g_confirm, dst, r);
     }
     popup_blit(&g_switch, dst, r);
     popup_blit(&g_toast, dst, r);
 }
 
-int menu_is_open(void) { return g_menu.visible || g_confirm.visible; }
+int menu_is_open(void) { return g_menu.visible || g_confirm.visible || panel_is_open(); }
 
 void menu_close_all(void)
 {
     close_menu();
     close_confirm();
+    panel_close();
 }
 
 void menu_toggle_start(void)
@@ -481,7 +593,7 @@ void menu_toggle_start(void)
         close_menu();
         return;
     }
-    close_menu();
+    menu_close_all();
     wm_cancel_grabs();
     open_start();
     wm_refresh_cursor();
@@ -506,6 +618,8 @@ int menu_pointer_motion(int x, int y)
         }
         return 1;
     }
+    if (panel_is_open())
+        return panel_pointer_motion(x, y);
     if (!g_menu.visible)
         return 0;
     int i = item_at(x, y);
@@ -522,6 +636,10 @@ int menu_pointer_down(int x, int y, uint32_t button)
         g_confirm_pressed = button == SK_BUTTON_LEFT ? confirm_button_at(x, y) : -1;
         render_confirm();
         return 1;     /* 模态：点哪里都不会穿透到下面 */
+    }
+    if (panel_is_open()) {
+        panel_pointer_down(x, y, button);
+        return 1;
     }
     if (!g_menu.visible)
         return 0;
@@ -546,6 +664,10 @@ int menu_pointer_up(int x, int y, uint32_t button)
             confirm_activate(b);
         return 1;
     }
+    if (panel_is_open()) {
+        panel_pointer_up(x, y);
+        return 1;
+    }
     if (!g_menu.visible)
         return 0;
     int i = item_at(x, y), was = g_pressed;
@@ -567,9 +689,17 @@ static int next_item(int from, int dir)
     return -1;
 }
 
-int menu_key(uint32_t keycode, uint32_t state, uint32_t mods)
+int menu_wheel(int delta)
 {
-    (void)mods;
+    if (!menu_is_open())
+        return 0;
+    if (panel_is_open())
+        panel_wheel(delta);
+    return 1;
+}
+
+int menu_key(uint32_t keycode, uint32_t state, uint32_t mods, uint32_t codepoint)
+{
     if (!menu_is_open())
         return 0;
     if (state == 0)
@@ -592,6 +722,12 @@ int menu_key(uint32_t keycode, uint32_t state, uint32_t mods)
         }
         return 1;
     }
+    if (panel_is_open()) {
+        panel_key(keycode);
+        return 1;
+    }
+    if (g_menu_is_start && query_key(keycode, mods, codepoint))
+        return 1;
     switch (keycode) {
     case KEY_UP:
         g_sel = next_item(g_sel < 0 ? 0 : g_sel, -1);
@@ -630,6 +766,7 @@ void menu_init(int w, int h)
 
 void menu_shutdown(void)
 {
+    panel_close();
     popup_hide(&g_menu);
     popup_hide(&g_confirm);
     popup_hide(&g_switch);

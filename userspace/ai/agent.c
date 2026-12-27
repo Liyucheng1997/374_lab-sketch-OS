@@ -242,6 +242,9 @@ void agent_on_client(session *s, const char *cmd, const char *arg)
         json_free(s->messages);
         s->messages = json_arr();
         agent_send_status(s);
+    } else if (!strcmp(cmd, "EXPORT")) {
+        const char *why = files_export(arg);
+        client_send(s, why ? "ERROR" : "DONE", why ? why : "exported");
     } else if (!strcmp(cmd, "STATUS")) {
         agent_send_status(s);
     } else {

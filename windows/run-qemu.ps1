@@ -183,6 +183,18 @@ $qargs = @(
     "-audiodev", "dsound,id=snd0",
     "-device", "sb16,audiodev=snd0"
 )
+# 硬盘：保存 /root 里的文件。第一次运行时从 disk.img.gz 解压；删掉 out\disk.img 就恢复出厂
+$DiskImg = Join-Path $OutDir "disk.img"
+$DiskGz = "$DiskImg.gz"
+if (-not (Test-Path -LiteralPath $DiskImg) -and (Test-Path -LiteralPath $DiskGz) -and -not $DryRun) {
+    $in = [IO.File]::OpenRead($DiskGz)
+    $gz = New-Object IO.Compression.GZipStream($in, [IO.Compression.CompressionMode]::Decompress)
+    $outf = [IO.File]::Create($DiskImg)
+    try { $gz.CopyTo($outf) } finally { $outf.Dispose(); $gz.Dispose(); $in.Dispose() }
+}
+if (Test-Path -LiteralPath $DiskImg) {
+    $qargs += @("-drive", "file=disk.img,format=raw,if=ide,index=0")
+}
 if ($NoGui) {
     $qargs += "-nographic"                      # 不开窗口，串口和监视器都在这个控制台里
 } else {

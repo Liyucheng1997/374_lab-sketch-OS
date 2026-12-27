@@ -12,6 +12,7 @@
 #   用户态编译产物           → /sbin/sinit、/bin/*（skbox 的每个 applet 建一个符号链接）
 #   assets/fonts/*.skf      → /usr/share/fonts/
 #   docs/*.md               → /usr/share/doc/sketchos/（可以在系统里用记事本阅读）
+# 环境变量 GZIP_LEVEL：压缩级别，默认 9；反复调试时用 1 更快。
 # 打包用内核自带的 gen_init_cpio，它能在不需要 root 权限的情况下写入设备节点 /dev/console。
 set -euo pipefail
 source "$(dirname "$0")/env.sh"
@@ -86,23 +87,17 @@ SPEC="$(mktemp)"
 {
     echo "nod /dev/console 0600 0 0 c 5 1"
     echo "nod /dev/null 0666 0 0 c 1 3"
-    (cd "$STAGE" && find . -mindepth 1 | LC_ALL=C sort) | while read -r p; do
-        rel="${p#.}"
-        [ "$rel" = "/dev/console" ] || [ "$rel" = "/dev/null" ] && continue
-        if [ -L "$STAGE$rel" ]; then
-            echo "slink $rel $(readlink "$STAGE$rel") 0777 0 0"
-        elif [ -d "$STAGE$rel" ]; then
-            mode="$(stat -c %a "$STAGE$rel")"
-            case "$rel" in /tmp) mode=1777 ;; esac
-            echo "dir $rel $mode 0 0"
-        elif [ -f "$STAGE$rel" ]; then
-            echo "file $rel $STAGE$rel $(stat -c %a "$STAGE$rel") 0 0"
-        fi
-    done
+    # 一次 find 就把类型、权限、链接目标都打印出来，不必给每个文件启动好几个进程
+    find "$STAGE" -mindepth 1 -printf '%y\t%m\t/%P\t%l\n' | LC_ALL=C sort -t "$(printf '\t')" -k3,3 |
+        awk -F '\t' -v stage="$STAGE" '
+            $3 == "/dev/console" || $3 == "/dev/null" { next }
+            $1 == "l" { print "slink", $3, $4, "0777 0 0" }
+            $1 == "d" { print "dir", $3, ($3 == "/tmp" ? "1777" : $2), "0 0" }
+            $1 == "f" { print "file", $3, stage $3, $2, "0 0" }'
 } > "$SPEC"
 
 mkdir -p "$(dirname "$OUTFILE")"
-"$GEN_CPIO" "$SPEC" | gzip -9 > "$OUTFILE.tmp"
+"$GEN_CPIO" "$SPEC" | gzip -"${GZIP_LEVEL:-9}" > "$OUTFILE.tmp"
 mv "$OUTFILE.tmp" "$OUTFILE"
 rm -f "$SPEC"
 log "initramfs: $OUTFILE ($(du -h "$OUTFILE" | cut -f1), $(find "$STAGE" | wc -l) 个条目)"

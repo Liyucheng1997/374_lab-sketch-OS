@@ -12,6 +12,7 @@
  *     ASK <问题>          提一个问题（或者下一步的要求）；AI 可能会调用工具完成任务
  *     RESET               清空这段对话，从头开始
  *     CANCEL              停止正在进行的回答
+ *     EXPORT <路径>        把一个文件交给网页，让浏览器下载它（回 DONE exported 或者 ERROR）
  *     STATUS              查询状态（skaid 回一条 STATUS）
  *
  * skaid → 客户端：
@@ -42,6 +43,9 @@ char *skai_escape(const char *s);
 void  skai_unescape(char *s);
 /* 发送一条消息：cmd + 空格 + 转义后的 arg（arg 可为 NULL）+ 换行。成功 0 */
 int   skai_send(int fd, const char *cmd, const char *arg);
+
+/* 请网页下载一个文件（EXPORT）：成功返回 0；失败返回 -1，原因写进 err */
+int   skai_export(const char *path, char *err, size_t n);
 
 /* 按行读取：fill 读入现有数据（返回读到的字节数，0 = 对方关闭，-1 = 出错/EAGAIN），
  * next 取出下一整行（malloc，去掉 \n，未反转义），没有完整的一行时返回 NULL */

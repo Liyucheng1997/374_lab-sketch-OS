@@ -14,7 +14,8 @@
 #   3. fonts.sh       字体 → assets/fonts/*.skf（已有就跳过；生成需要联网）
 #   4. userspace.sh   我们自己写的全部用户态程序
 #   5. initramfs.sh   打包根文件系统 → out/initramfs.cpio.gz
-#   6. web.sh         网页版（v86 模拟器 + 镜像）→ web/
+#   6. disk.sh        空硬盘（保存用户文件）→ out/disk.img.gz
+#   7. web.sh         网页版（v86 模拟器 + 镜像）→ web/
 #
 # 环境变量：KEEP_GOING=1  某个程序编译失败时继续编译其它程序（并行开发时有用）
 set -Eeuo pipefail     # -E：让下面的 ERR 陷阱在函数里也生效
@@ -107,8 +108,9 @@ else
     step "用户态程序" userspace.sh
 fi
 step "根文件系统" initramfs.sh
+step "空硬盘" disk.sh
 
-# 6. 网页版
+# 7. 网页版
 if [ "$WEB" = 0 ]; then
     skip "网页版" "使用了 --no-web"
 elif [ ! -f "$ROOT/scripts/web.sh" ]; then

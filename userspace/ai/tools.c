@@ -112,7 +112,7 @@ jnode *tools_definitions(void)
     static const char *const r_app[] = { "app", NULL };
     tool(arr, "open_app",
          "在 SketchOS 的图形桌面上打开一个应用窗口，给用户看。app 是应用 id：terminal 终端、files 文件管理器、"
-         "notepad 记事本、paint 画板、music 音乐、monitor 系统监视器、clock 时钟、about 关于本机、ai AI 助手。"
+         "notepad 记事本、paint 画板、music 音乐、monitor 系统监视器、clock 时钟、calc 计算器、mines 扫雷、g2048 2048、settings 系统设置、about 关于本机、ai AI 助手。"
          "argument 是可选的参数：文件类应用是要打开的文件或目录路径；terminal 的参数是目录（在那里打开）"
          "或一条命令（在终端窗口里运行给用户看）。", &p, r_app);
     prop(p, "app", "string", "应用 id，见 /etc/sketch/apps.conf");

@@ -1,0 +1,23 @@
+# 硬盘和文件互传的端到端测试（v86）：
+#   node tools/v86_harness.mjs --disk out/disk.img.gz --script tests/web/disk.txt
+# 写文件、改设置 → 重启（换一台新模拟器、同一块盘）→ 都还在；文件从网页送进去、再下载回来，一个字节都不差
+wait sinit: disk /dev/sda mounted on /root 90
+wait skaid: ready 60
+wait sketchd: ready 120
+sleep 2
+run echo 'hello disk' > /root/keep.txt; sketch set theme board; sleep 1; cat /root/.config/sketch/settings.conf
+wait theme=board 10
+put web/js/app.js
+run ls -l /root/下载
+wait app.js 10
+run ai --download /root/下载/app.js
+expect_saved web/js/app.js app.js
+mark
+serial reboot\n
+wait sinit: disk /dev/sda mounted on /root 90
+wait sketchd: ready 120
+sleep 2
+run cat /root/keep.txt /root/.config/sketch/settings.conf; ls /root/下载
+wait hello disk 10
+wait theme=board 10
+wait app.js 10

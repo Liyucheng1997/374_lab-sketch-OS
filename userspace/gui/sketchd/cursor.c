@@ -116,12 +116,12 @@ static void shape_cursor(int id, const sk_pointf *pts, int n, int hot_x, int hot
     /* 阴影：同一个填充形状，偏移 (1,2)，很淡 */
     mask_begin();
     sk_fill_polygon(g_mask, pts, n, SK_RGB(255, 255, 255));
-    layer_apply(SK_INK, 0.22f, 1, 2);
+    layer_apply(SK_GRAPHITE, 0.22f, 1, 2);
     layer_apply(fill, 1.0f, 0, 0);
     mask_begin();
     pencil_style(&st, 0xC0FFEE00u + (uint32_t)id, 1.5f);
     sk_rough_polygon(g_mask, pts, n, &st);
-    layer_apply(SK_INK, 1.0f, 0, 0);
+    layer_apply(SK_GRAPHITE, 1.0f, 0, 0);
     finish(id, hot_x, hot_y);
 }
 
@@ -142,7 +142,7 @@ static void line_cursor(int id, const seg *s, int n, const sk_pointf *heads, int
             sk_line_aa(g_mask, tri[k].x, tri[k].y, tri[(k + 1) % 3].x, tri[(k + 1) % 3].y, 3.0f,
                        SK_RGB(255, 255, 255));
     }
-    layer_apply(SK_INK, 0.18f, 1, 2);
+    layer_apply(SK_GRAPHITE, 0.18f, 1, 2);
     layer_apply(SK_RGB(255, 255, 255), 1.0f, 0, 0);
     mask_begin();
     sk_rough_style st;
@@ -156,7 +156,7 @@ static void line_cursor(int id, const seg *s, int n, const sk_pointf *heads, int
         sk_pointf tri[3] = { heads[i], heads[i + 1], heads[i + 2] };
         sk_fill_polygon(g_mask, tri, 3, SK_RGB(255, 255, 255));
     }
-    layer_apply(SK_INK, 1.0f, 0, 0);
+    layer_apply(SK_GRAPHITE, 1.0f, 0, 0);
     finish(id, hot_x, hot_y);
 }
 
@@ -183,7 +183,7 @@ static void make_hand(void)
     acc_begin();
     mask_begin();
     sk_fill_polygon(g_mask, p, (int)SK_ARRAY_LEN(p), SK_RGB(255, 255, 255));
-    layer_apply(SK_INK, 0.22f, 1, 2);
+    layer_apply(SK_GRAPHITE, 0.22f, 1, 2);
     layer_apply(SK_RGB(255, 255, 255), 1.0f, 0, 0);
     mask_begin();
     pencil_style(&st, 0x4A9D0001u, 1.4f);
@@ -193,7 +193,7 @@ static void make_hand(void)
     sk_rough_line(g_mask, 14.2f, 10.8f, 14.2f, 14.5f, &st);
     st.seed++;
     sk_rough_line(g_mask, 17.6f, 11.4f, 17.6f, 14.8f, &st);
-    layer_apply(SK_INK, 1.0f, 0, 0);
+    layer_apply(SK_GRAPHITE, 1.0f, 0, 0);
     finish(SK_CURSOR_HAND, 9, 2);
 }
 
@@ -234,6 +234,27 @@ static void make_resize(void)
     line_cursor(SK_CURSOR_RESIZE, s, (int)SK_ARRAY_LEN(s), h, (int)SK_ARRAY_LEN(h), 11, 11);
 }
 
+static void make_resize_ne(void)
+{
+    static const seg s[] = { { 17, 5, 5, 17 } };
+    static const sk_pointf h[] = { { 20, 2 }, { 12.5f, 3 }, { 19, 9.5f }, { 2, 20 }, { 3, 12.5f }, { 9.5f, 19 } };
+    line_cursor(SK_CURSOR_RESIZE_NE, s, (int)SK_ARRAY_LEN(s), h, (int)SK_ARRAY_LEN(h), 11, 11);
+}
+
+static void make_resize_h(void)
+{
+    static const seg s[] = { { 5, 8, 19, 8 } };
+    static const sk_pointf h[] = { { 1, 8 }, { 7, 4 }, { 7, 12 }, { 23, 8 }, { 17, 4 }, { 17, 12 } };
+    line_cursor(SK_CURSOR_RESIZE_H, s, (int)SK_ARRAY_LEN(s), h, (int)SK_ARRAY_LEN(h), 12, 8);
+}
+
+static void make_resize_v(void)
+{
+    static const seg s[] = { { 8, 5, 8, 19 } };
+    static const sk_pointf h[] = { { 8, 1 }, { 4, 7 }, { 12, 7 }, { 8, 23 }, { 4, 17 }, { 12, 17 } };
+    line_cursor(SK_CURSOR_RESIZE_V, s, (int)SK_ARRAY_LEN(s), h, (int)SK_ARRAY_LEN(h), 8, 12);
+}
+
 static void make_pencil(void)
 {
     /* 斜放的小铅笔：笔尖在左下角（热点），黄色笔杆、木色削尖部分、粉色橡皮 */
@@ -248,7 +269,7 @@ static void make_pencil(void)
     };
     mask_begin();
     sk_fill_polygon(g_mask, outline, (int)SK_ARRAY_LEN(outline), SK_RGB(255, 255, 255));
-    layer_apply(SK_INK, 0.22f, 1, 2);
+    layer_apply(SK_GRAPHITE, 0.22f, 1, 2);
     mask_begin();
     sk_fill_polygon(g_mask, body, 4, SK_RGB(255, 255, 255));
     layer_apply(SK_YELLOW, 1.0f, 0, 0);
@@ -257,7 +278,7 @@ static void make_pencil(void)
     layer_apply(SK_RGB(0xF3, 0xD9, 0xB1), 1.0f, 0, 0);
     mask_begin();
     sk_fill_polygon(g_mask, lead, 3, SK_RGB(255, 255, 255));
-    layer_apply(SK_INK, 1.0f, 0, 0);
+    layer_apply(SK_GRAPHITE, 1.0f, 0, 0);
     mask_begin();
     sk_fill_polygon(g_mask, rubber, 4, SK_RGB(255, 255, 255));
     layer_apply(SK_PINK, 1.0f, 0, 0);
@@ -271,7 +292,7 @@ static void make_pencil(void)
     sk_rough_line(g_mask, 18.5f, 5.5f, 22.5f, 9.5f, &st);
     st.seed++;
     sk_rough_line(g_mask, 8.5f, 19.5f, 20.5f, 7.5f, &st);    /* 笔杆中间的棱 */
-    layer_apply(SK_INK, 0.95f, 0, 0);
+    layer_apply(SK_GRAPHITE, 0.95f, 0, 0);
     finish(SK_CURSOR_PENCIL, 2, 26);
 }
 
@@ -289,7 +310,7 @@ static void make_wait(void)
     sk_fill_polygon(g_mask, glass, 6, SK_RGB(255, 255, 255));
     sk_fill_rect(g_mask, sk_rect_make(3, 2, 17, 3), SK_RGB(255, 255, 255));
     sk_fill_rect(g_mask, sk_rect_make(3, 20, 17, 3), SK_RGB(255, 255, 255));
-    layer_apply(SK_INK, 0.22f, 1, 2);
+    layer_apply(SK_GRAPHITE, 0.22f, 1, 2);
     layer_apply(SK_RGB(255, 255, 255), 1.0f, 0, 0);
     mask_begin();
     sk_fill_polygon(g_mask, sand_top, 3, SK_RGB(255, 255, 255));
@@ -302,7 +323,7 @@ static void make_wait(void)
     sk_rough_rect(g_mask, 3, 2, 16, 2.5f, &st);
     st.seed++;
     sk_rough_rect(g_mask, 3, 20, 16, 2.5f, &st);
-    layer_apply(SK_INK, 1.0f, 0, 0);
+    layer_apply(SK_GRAPHITE, 1.0f, 0, 0);
     finish(SK_CURSOR_WAIT, 11, 12);
 }
 
@@ -320,6 +341,9 @@ void cursor_init(void)
     make_pencil();
     make_move();
     make_resize();
+    make_resize_ne();
+    make_resize_h();
+    make_resize_v();
     make_wait();
     sk_canvas_free(g_mask);
     g_mask = NULL;

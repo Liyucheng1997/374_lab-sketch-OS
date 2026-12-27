@@ -46,12 +46,13 @@ except ImportError:  # 保存 PNG 需要 Pillow
 
 # ---------------- 协议常量（与 proto.h 保持一致） ----------------
 REQ_HELLO, REQ_CREATE_WINDOW, REQ_DESTROY_WINDOW, REQ_ATTACH_BUFFER, REQ_DAMAGE, REQ_SET_TITLE, \
-    REQ_SHOW, REQ_MOVE, REQ_SET_CURSOR, REQ_SET_CLIPBOARD, REQ_GET_CLIPBOARD, REQ_LAUNCH = range(1, 13)
+    REQ_SHOW, REQ_MOVE, REQ_SET_CURSOR, REQ_SET_CLIPBOARD, REQ_GET_CLIPBOARD, REQ_LAUNCH, \
+    REQ_SET_SETTING = range(1, 14)
 EV_WELCOME, EV_WINDOW_CREATED, EV_MOUSE, EV_KEY, EV_FOCUS, EV_CONFIGURE, EV_CLOSE, EV_CLIPBOARD, \
-    EV_ERROR = range(100, 109)
+    EV_ERROR, EV_SETTING = range(100, 110)
 REQ_NAMES = {1: "HELLO", 2: "CREATE_WINDOW", 3: "DESTROY_WINDOW", 4: "ATTACH_BUFFER", 5: "DAMAGE",
              6: "SET_TITLE", 7: "SHOW", 8: "MOVE", 9: "SET_CURSOR", 10: "SET_CLIPBOARD",
-             11: "GET_CLIPBOARD", 12: "LAUNCH"}
+             11: "GET_CLIPBOARD", 12: "LAUNCH", 13: "SET_SETTING"}
 PROTO_VERSION = 1
 TITLE_MAX, APPNAME_MAX, CLIP_MAX, MAX_WIN = 64, 32, 4096, 4096
 MOUSE_MOVE, MOUSE_DOWN, MOUSE_UP, MOUSE_WHEEL, MOUSE_ENTER, MOUSE_LEAVE = range(1, 7)
@@ -63,7 +64,7 @@ F_SEAL_SEAL, F_SEAL_SHRINK, F_SEAL_GROW, F_SEAL_WRITE = 1, 2, 4, 8
 # 请求的固定长度（字节）；剪贴板是变长的
 REQ_SIZES = {REQ_HELLO: 44, REQ_CREATE_WINDOW: 96, REQ_DESTROY_WINDOW: 8, REQ_ATTACH_BUFFER: 16,
              REQ_DAMAGE: 24, REQ_SET_TITLE: 72, REQ_SHOW: 8, REQ_MOVE: 16, REQ_SET_CURSOR: 12,
-             REQ_GET_CLIPBOARD: 4, REQ_LAUNCH: 292}
+             REQ_GET_CLIPBOARD: 4, REQ_LAUNCH: 292, REQ_SET_SETTING: 100}
 
 # Linux evdev 键码（input-event-codes.h）
 KEY = {
@@ -123,7 +124,9 @@ class Client:
 
 
 class MockDisplay:
-    def __init__(self, socket_path="/tmp/skmock.sock", width=1024, height=768, verbose=False):
+    def __init__(self, socket_path="/tmp/skmock.sock", width=1024, height=768, verbose=False, theme=0):
+        self.theme = theme          # 0 = 白纸，1 = 黑板（WELCOME 里告诉客户端）
+        self.settings = []          # SK_REQ_SET_SETTING 请求 (键, 值)
         self.socket_path = socket_path
         self.width, self.height = width, height
         self.verbose = verbose
@@ -286,7 +289,7 @@ class MockDisplay:
                 detail = "version=%d pid=%d app=%s" % (ver, pid, c.app_name)
                 if ver != PROTO_VERSION:
                     self._err(c, "协议版本 %d != %d" % (ver, PROTO_VERSION))
-                self._send(c, EV_WELCOME, struct.pack("<Iii", PROTO_VERSION, self.width, self.height))
+                self._send(c, EV_WELCOME, struct.pack("<IiiI", PROTO_VERSION, self.width, self.height, self.theme))
             elif type_ == REQ_CREATE_WINDOW:
                 serial, w, h, flags, accent, min_w, min_h = struct.unpack_from("<IiiIIii", data, 4)
                 title = _cstr(data[32:32 + TITLE_MAX])
@@ -381,6 +384,11 @@ class MockDisplay:
                 arg = _cstr(data[36:36 + 256])
                 self.launches.append((app_id, arg))
                 detail = "app=%s arg=%s" % (app_id, arg)
+            elif type_ == REQ_SET_SETTING:
+                key, value = _cstr(data[4:36]), _cstr(data[36:100])
+                self.settings.append((key, value))
+                detail = "%s=%s" % (key, value)
+                self.setting(key, value)      # 和 sketchd 一样：生效后广播给所有应用
             self.requests.append((time.time(), c.app_name, name, detail))
             if self.verbose:
                 print("mock_display: %s %s %s" % (c.app_name, name, detail), file=sys.stderr)
@@ -496,6 +504,15 @@ class MockDisplay:
             self.move(win, x1 + (x2 - x1) * i / steps, y1 + (y2 - y1) * i / steps, buttons=button)
         self.mouse(win, MOUSE_UP, x2, y2, 0, button)
         time.sleep(0.02)
+
+    def setting(self, key, value):
+        """广播 SK_EV_SETTING（key="theme" 时 value 是 paper/board）"""
+        if key == "theme":
+            self.theme = 1 if value == "board" else 0
+        payload = key.encode()[:31].ljust(32, b"\0") + value.encode()[:63].ljust(64, b"\0")
+        for c in list(self.clients):
+            if c.hello:
+                self._send(c, EV_SETTING, payload)
 
     def wheel(self, win, x, y, amount):
         self.mouse(win, MOUSE_WHEEL, x, y, wheel=amount)

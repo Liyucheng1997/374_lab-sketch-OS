@@ -78,6 +78,15 @@ const char *bridge_model(void);
 /* 发出一个请求（body 是 Messages API 的请求体 JSON），返回请求编号；失败返回 -1 */
 int  bridge_request(const char *body, size_t len);
 void bridge_cancel(int req_id);
+int  bridge_write(const char *d, size_t n);                 /* 原样写到网页；成功 0 */
+int  bridge_printf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+
+/* ---------- 和网页互传文件（files.c） ---------- */
+#define FILES_MAX (16 * 1024 * 1024)
+void files_put(char *line);
+void files_data(char *line);
+void files_fin(char *line);
+const char *files_export(const char *path);                 /* NULL = 成功，否则是原因 */
 
 /* ---------- 工具（tools.c） ---------- */
 jnode *tools_definitions(void);         /* 给 API 的 tools 数组 */

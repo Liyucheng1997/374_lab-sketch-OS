@@ -4,6 +4,7 @@
  *   sketch launch <应用id> [参数]   让桌面启动一个应用（和双击桌面图标一样）
  *   sketch clip get                 打印剪贴板内容
  *   sketch clip set <文字...>       设置剪贴板（没有文字参数时从标准输入读）
+ *   sketch set <设置> <值>          改系统设置，例如 sketch set theme board
  *   sketch info                     显示屏幕尺寸等信息
  *
  * 它本身不开任何窗口：连上 sketchd 的套接字，发一两个请求就退出。
@@ -33,6 +34,8 @@ static void usage(FILE *out)
             "  clip get                 把剪贴板内容输出到标准输出\n"
             "  clip set <文字...>       设置剪贴板；不给文字时从标准输入读取，例如:\n"
             "                           ls | sketch clip set\n"
+            "  set <设置> <值>          改系统设置：theme paper|board|auto、volume 0..100、\n"
+            "                           wallpaper grid|ruled|blank|kraft、doodles 0|1\n"
             "  info                     显示屏幕尺寸和显示服务器信息\n"
             "  -h, --help               显示这段帮助\n"
             "\n"
@@ -154,6 +157,12 @@ int main(int argc, char **argv)
     }
     if (!strcmp(cmd, "launch"))
         return cmd_launch(argc - 2, argv + 2);
+    if (!strcmp(cmd, "set") && argc == 4) {
+        sk_app *app = connect_or_die();
+        sk_app_set_setting(app, argv[2], argv[3]);
+        sk_app_disconnect(app);
+        return 0;
+    }
     if (!strcmp(cmd, "info") && argc == 2)
         return cmd_info();
     if (!strcmp(cmd, "clip") && argc >= 3) {

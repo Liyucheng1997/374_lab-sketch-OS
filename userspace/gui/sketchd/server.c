@@ -267,6 +267,19 @@ void server_send_close(skd_client *c, uint32_t win)
     send_msg(c, &e, sizeof e, 0, win);
 }
 
+void server_broadcast_setting(const char *key, const char *value)
+{
+    sk_msg_setting m;
+    memset(&m, 0, sizeof m);
+    m.hdr.type = SK_EV_SETTING;
+    m.hdr.size = sizeof m;
+    sk_strlcpy(m.key, key, sizeof m.key);
+    sk_strlcpy(m.value, value, sizeof m.value);
+    for (int i = 0; i < SKD_MAX_CLIENTS; i++)
+        if (g_clients[i] && g_clients[i]->hello)
+            send_msg(g_clients[i], &m, sizeof m, 0, 0);
+}
+
 void server_kill_client(skd_client *c)
 {
     if (!c)
@@ -376,6 +389,7 @@ static void handle_hello(skd_client *c, const sk_req_hello *m)
     w.version = SK_PROTO_VERSION;
     w.screen_w = skd_screen_w();
     w.screen_h = skd_screen_h();
+    w.theme = (uint32_t)sk_theme_get();
     send_msg(c, &w, sizeof w, 0, 0);
     SKD_DBG("server: HELLO %s 自报 pid=%u 实际 pid=%d", c->app, m->pid, (int)c->pid);
 }
@@ -468,6 +482,7 @@ static void handle_message(skd_client *c, const uint8_t *data, size_t n, int *fd
     case SK_REQ_SET_CLIPBOARD:  expect = 0; break;    /* 变长，下面单独检查 */
     case SK_REQ_GET_CLIPBOARD:  expect = sizeof(sk_msg_header); break;
     case SK_REQ_LAUNCH:         expect = sizeof(sk_req_launch); break;
+    case SK_REQ_SET_SETTING:    expect = sizeof(sk_msg_setting); break;
     default:
         send_error(c, type, ENOSYS, 1, "未知的请求类型 %u", type);
         return;
@@ -585,6 +600,14 @@ static void handle_message(skd_client *c, const uint8_t *data, size_t n, int *fd
             break;
         }
         launch_app(m->app_id, m->arg);
+        break;
+    }
+    case SK_REQ_SET_SETTING: {
+        const sk_msg_setting *m = (const sk_msg_setting *)data;
+        if (!has_nul(m->key, sizeof m->key) || !has_nul(m->value, sizeof m->value))
+            send_error(c, type, EINVAL, 1, "key/value 没有 NUL 结尾");
+        else if (settings_set(m->key, m->value) != 0)
+            send_error(c, type, EINVAL, 0, "没有这项设置，或者值不对: %.31s=%.63s", m->key, m->value);
         break;
     }
     }

@@ -26,6 +26,7 @@
  *                  EV <编号> <JSON>              流式回应里的一个事件（SSE 的一个 data: 行）
  *                  END <编号>                    回应结束
  *                  ERR <编号> <消息>              请求失败（消息已按 skai.h 的规则转义）
+ * 传文件用的 PUT / DATA / FIN / ACK / GOT / NAK / SAVE 见 files.c。
  *
  * 串口默认是给人用的“终端”：内核的行规程（line discipline）会回显输入、把 \r 变成 \n、
  * 遇到 Ctrl+C 发信号……对传数据来说这些全是捣乱。cfmakeraw() 把它切成“原始模式”：
@@ -37,6 +38,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -76,6 +78,18 @@ static int write_all(const char *d, size_t n)
         n -= (size_t)w;
     }
     return 0;
+}
+
+int bridge_write(const char *d, size_t n) { return g_fd < 0 ? -1 : write_all(d, n); }
+
+int bridge_printf(const char *fmt, ...)
+{
+    char buf[4600];
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(buf, sizeof buf, fmt, ap);
+    va_end(ap);
+    return n < 0 || n >= (int)sizeof buf ? -1 : bridge_write(buf, (size_t)n);
 }
 
 static void send_hello(void)
@@ -174,6 +188,12 @@ static void handle_line(char *line)
         char *msg = *end == ' ' ? end + 1 : end;
         skai_unescape(msg);
         agent_on_error((int)id, msg);
+    } else if (strncmp(line, "DATA ", 5) == 0) {
+        files_data(line + 5);
+    } else if (strncmp(line, "PUT ", 4) == 0) {
+        files_put(line + 4);
+    } else if (strncmp(line, "FIN ", 4) == 0) {
+        files_fin(line + 4);
     } else if (strncmp(line, "READY ", 6) == 0) {
         char *argv[4];
         int n = sk_split_args(line + 6, argv, 4);

@@ -10,6 +10,7 @@
  * 选项：
  *     --kernel 文件       内核，默认 out/bzImage
  *     --initrd 文件       initramfs，默认 out/initramfs.cpio.gz
+ *     --disk 文件         IDE 硬盘镜像（例如 out/disk.img.gz）；默认不接硬盘。改动不写回文件
  *     --append "参数"     追加到内核命令行
  *     --cmdline "参数"    替换整条内核命令行（默认和网页版相同）
  *     --mem MB            内存大小，默认 256；--vga-mem MB 显存，默认 16
@@ -33,6 +34,8 @@
  *     serial <文本>               向串口写入（\n 回车，\xNN 任意字节，\e 是 ESC）
  *     run <命令>                  在串口 shell 执行并打印输出（先等串口安静 0.2 秒；靠唯一的结束标记识别输出结尾）
  *     shot <文件.png>             截屏：直接读取模拟显卡的显存；文本模式用显卡里的字库画出字符
+ *     put <本地文件> [名字]       像拖进网页那样把文件送进虚拟机的 /root/下载
+ *     expect_saved <本地文件> <名字>  虚拟机请浏览器下载过这个名字的文件，且内容和本地文件一样
  *     text                        打印 VGA 文本模式屏幕上的文字
  *     wait_text <正则> [超时秒]   等待 VGA 文本模式屏幕上出现匹配的文字
  *     move <x> <y>                鼠标移动到屏幕坐标
@@ -403,6 +406,7 @@ export class V86VM {
         this.echo = opts.echo !== false;
         this.screenW = opts.screenW || 1024;
         this.screenH = opts.screenH || 768;
+        this.disk = opts.disk ? hostPath(opts.disk) : null;     // 硬盘镜像（.img 或 .img.gz）；改动只留在内存里
         this.audioWav = opts.audioWav ? hostPath(opts.audioWav) : null;
         this._audio = [];                        // 录下的声音：[左声道 Float32Array, 右声道, 采样率] 的列表
         this.emulator = null;
@@ -452,6 +456,11 @@ export class V86VM {
             bzimage: file(this.kernel),
             initrd: file(this.initrd),
         };
+        if (this.disk) {
+            let b = fs.readFileSync(this.disk);
+            if (b[0] === 0x1F && b[1] === 0x8B) b = zlib.gunzipSync(b);
+            this.diskImage = b.buffer.slice(b.byteOffset, b.byteOffset + b.length);
+        }
         await this._boot();
         return this;
     }
@@ -473,6 +482,8 @@ export class V86VM {
             autostart: true,
             disable_speaker: true,
             uart1: true,                     // 第二个串口：AI 桥（和网页版一样）
+            // 硬盘不复制：客户机重启（冷启动）以后，写进去的东西还在
+            ...(this.diskImage ? { hda: { buffer: this.diskImage }, boot_order: 0x123 } : {}),
             // Node 里没有 window：v86 自己的键盘/鼠标适配器什么也不会做，输入全部由我们发到总线上
         });
         this.emulator = emulator;
@@ -483,6 +494,10 @@ export class V86VM {
             send: (bytes) => emulator.serial_send_bytes(1, bytes),
             config: () => this.aiConfig,
             fetch: this.aiFetch || undefined,
+            onFile: (name, bytes) => {
+                (this.savedFiles ||= new Map()).set(name, bytes);
+                this._appendSerial(`[v86_harness] 收到文件 ${name}（${bytes.length} 字节）\n`);
+            },
             onActivity: (ev) => {
                 if (ev.type === "error") this._appendSerial(`[v86_harness] AI 桥出错：${ev.message}\n`);
             },
@@ -910,6 +925,21 @@ export async function runScript(vm, lines) {
                 vm.note(`   截图: ${r.file} (${r.width}x${r.height}，${r.mode})` + (r.note ? "，" + r.note : ""));
                 break;
             }
+            case "put": {
+                const m = /^(\S+)(?:\s+(.+))?$/.exec(rest);
+                const f = hostPath(m[1]);
+                const t0 = Date.now(), b = fs.readFileSync(f);
+                const where = await vm.aiBridge.sendFile(m[2] || path.basename(f), new Uint8Array(b), true);
+                vm.note(`   已送到 ${where}（${b.length} 字节，${Date.now() - t0} 毫秒）`);
+                break;
+            }
+            case "expect_saved": {
+                const m = /^(\S+)\s+(.+)$/.exec(rest);
+                const got = vm.savedFiles && vm.savedFiles.get(m[2]);
+                if (!got) throw new Error(`虚拟机没有把 ${m[2]} 交给浏览器下载`);
+                if (Buffer.compare(Buffer.from(got), fs.readFileSync(hostPath(m[1])))) throw new Error(`${m[2]} 的内容和 ${m[1]} 不一样`);
+                break;
+            }
             case "text": {
                 const t = vm.textScreen();
                 vm.note(t ? t.map((l) => "   | " + l).join("\n") : "   （当前是图形模式，没有文本屏幕）");
@@ -944,6 +974,7 @@ function parseArgs(argv) {
         switch (k) {
             case "--kernel": opts.kernel = need(i); i++; break;
             case "--initrd": opts.initrd = need(i); i++; break;
+            case "--disk": opts.disk = need(i); i++; break;
             case "--append": opts.append = need(i); i++; break;
             case "--cmdline": opts.cmdline = need(i); i++; break;
             case "--mem": opts.mem = Number(need(i)); i++; break;

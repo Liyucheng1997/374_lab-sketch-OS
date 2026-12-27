@@ -599,3 +599,18 @@ main { max-width: 1100px; margin: 0 auto; padding: 0 16px; }
     .lamp, .boot-steps li .hatch, .serial-log .cursor { animation: none !important; }
     .flash.on { animation: none; }
 }
+
+/* ---------- 文件与硬盘 ---------- */
+.files-panel { margin: 24px 0 0; padding: 14px 18px 12px; }
+.files-tip { margin: 6px 0 4px; line-height: 1.7; }
+.files-panel .hint { font-size: 13.5px; color: var(--ink-soft); line-height: 1.6; }
+.disk-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 10px 0 4px; }
+.drop-veil {
+    position: fixed; inset: 0; z-index: 50; display: none; align-items: center; justify-content: center;
+    background: rgb(43 43 43 / 45%); pointer-events: none;
+}
+.drop-veil.on { display: flex; }
+.drop-veil span {
+    padding: 26px 40px; font-size: 24px; background: var(--paper); color: var(--ink);
+    border: 3px dashed var(--green); border-radius: 18px 14px 20px 12px;
+}

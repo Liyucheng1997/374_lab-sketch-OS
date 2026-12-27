@@ -9,6 +9,7 @@
 #   --initrd 文件      根文件系统，默认 out/initramfs.cpio.gz
 #   --append "参数"    追加内核参数，例如 "sketch.tz=JST-9" 或 "sketch.autostart=terminal,clock"
 #   --mode 宽x高       桌面分辨率，默认 1024x768
+#   --no-disk          不接硬盘：/root 里的改动关机就丢（默认保存在 out/disk.img，删掉它就恢复出厂）
 #   --no-kvm           不使用 KVM 硬件加速（默认：/dev/kvm 可用就用）
 #   --dry-run          只打印 QEMU 命令，不运行
 #
@@ -23,6 +24,7 @@ MEM=512
 MODE=1024x768
 NOGUI=0
 KVM=1
+DISK=1
 DRY=0
 EXTRA=""
 while [ $# -gt 0 ]; do
@@ -34,8 +36,9 @@ while [ $# -gt 0 ]; do
         --append)  EXTRA="$EXTRA $2"; shift 2 ;;
         --mode)    MODE="$2"; shift 2 ;;
         --no-kvm)  KVM=0; shift ;;
+        --no-disk) DISK=0; shift ;;
         --dry-run) DRY=1; shift ;;
-        -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
         *) die "未知参数: $1（用 --help 查看用法）" ;;
     esac
 done
@@ -79,6 +82,17 @@ else
 fi
 ARGS+=(-device sb16,audiodev=snd0)
 
+# 硬盘：保存 /root 里的文件（sinit 的 disk.c）
+DISK_DESC="没有（/root 在内存里）"
+if [ "$DISK" = 1 ]; then
+    if [ ! -f "$OUT/disk.img" ]; then
+        [ -f "$OUT/disk.img.gz" ] || bash "$ROOT/scripts/disk.sh"
+        [ "$DRY" = 1 ] || gunzip -c "$OUT/disk.img.gz" > "$OUT/disk.img"
+    fi
+    ARGS+=(-drive "file=$OUT/disk.img,format=raw,if=ide,index=0")
+    DISK_DESC="out/disk.img"
+fi
+
 if [ "$NOGUI" = 1 ]; then
     # -nographic：不开窗口，串口和 QEMU 监视器都接到当前终端
     ARGS+=(-nographic)
@@ -101,7 +115,7 @@ else
 fi
 
 log "QEMU：$QEMU"
-log "加速：$ACCEL；内存 ${MEM}MB；显示：$DISPLAY_DESC；声音：$AUDIO_DESC"
+log "加速：$ACCEL；内存 ${MEM}MB；显示：$DISPLAY_DESC；声音：$AUDIO_DESC；硬盘：$DISK_DESC"
 log "内核命令行：$CMDLINE"
 if [ "$DRY" = 1 ]; then
     printf '%q ' "$QEMU" "${ARGS[@]}"

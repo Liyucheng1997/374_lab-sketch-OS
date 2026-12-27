@@ -216,6 +216,7 @@ static void usage(void)
             "  ai 帮我看看系统里有哪些进程     问一个问题（AI 可以运行命令、读写文件、打开应用）\n"
             "  ls -l | ai 哪个文件最大          把管道里的内容附在问题后面\n"
             "  ai                              对话模式：/new 新对话，/exit 或 Ctrl+D 退出\n"
+            "  ai --download 文件              让浏览器把这个文件下载到真实的电脑上（网页版）\n"
             "  ai --status                     查看 AI 服务的状态\n"
             "  -q  不显示工具调用过程    -v  显示模型的思考摘要\n"
             "API 密钥和模型在网页上的「AI 设置」里设置（默认模型 claude-opus-5-5）。\n");
@@ -224,6 +225,19 @@ static void usage(void)
 int cli_main(int argc, char **argv)
 {
     int status_only = 0, i = 1;
+    if (argc == 3 && !strcmp(argv[1], "--download")) {
+        char path[4096], err[256];
+        if (!realpath(argv[2], path)) {
+            fprintf(stderr, "ai: %s: %s\n", argv[2], sk_strerror(errno));
+            return 1;
+        }
+        if (skai_export(path, err, sizeof err) != 0) {
+            fprintf(stderr, "ai: %s\n", err);
+            return 1;
+        }
+        printf("已交给浏览器下载：%s\n", path);
+        return 0;
+    }
     for (; i < argc && argv[i][0] == '-' && argv[i][1]; i++) {
         if (!strcmp(argv[i], "-q")) g_quiet = 1;
         else if (!strcmp(argv[i], "-v")) g_verbose = 1;

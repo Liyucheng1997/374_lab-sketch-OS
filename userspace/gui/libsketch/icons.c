@@ -631,6 +631,70 @@ static void ic_ai(ictx *ic)
     i_poly(ic, spark, 8, SK_INK, SK_YELLOW);
 }
 
+/* 计算器：显示屏 + 三排按键，右下角的等号键是橙色 */
+static void ic_calc(ictx *ic)
+{
+    i_rrect(ic, 8, 4, 32, 40, 4, SK_INK, SK_PAPER_DARK);
+    i_rect(ic, 13, 9, 22, 8, SK_INK, SK_GREEN);
+    if (ic->small) {
+        i_rect(ic, 13, 22, 22, 16, 0, SK_BLUE);
+        return;
+    }
+    for (int r = 0; r < 3; r++)
+        for (int q = 0; q < 3; q++) {
+            int eq = r == 2 && q == 2;
+            i_rect(ic, 13 + (float)q * 8, 21.5f + (float)r * 7, 5.5f, 4.5f, SK_INK, eq ? SK_ORANGE : SK_BLUE);
+        }
+}
+
+/* 扫雷：一颗带引信火花的雷 */
+static void ic_mine(ictx *ic)
+{
+    static const float d[4][2] = { { 1, 0 }, { 0, 1 }, { 0.707f, 0.707f }, { 0.707f, -0.707f } };
+    for (int i = 0; i < 4; i++)
+        i_line_w(ic, 24 - d[i][0] * 20, 25 - d[i][1] * 20, 24 + d[i][0] * 20, 25 + d[i][1] * 20, SK_INK, 1.4f);
+    i_circle(ic, 24, 25, 28, SK_INK, SK_INK_SOFT);
+    i_circle(ic, 24, 25, 22, 0, SK_RED);
+    i_circle(ic, 19, 20, 6, 0, SK_PAPER);
+}
+
+/* 2048：两块叠着的数字方块 */
+static void ic_2048(ictx *ic)
+{
+    i_rrect(ic, 5, 5, 26, 26, 4, SK_INK, SK_YELLOW);
+    i_rrect(ic, 17, 17, 26, 26, 4, SK_INK, SK_ORANGE);
+    if (ic->small)
+        return;
+    i_circle(ic, 30, 30, 19, 0, SK_PAPER);
+    float two[10] = { 26, 27, 30, 23.5f, 34, 27, 26, 36, 35, 36 };       /* 手写的 2 */
+    sk_pointf p[5];
+    to_px(ic, two, 5, p);
+    sk_rough_style s;
+    ist(ic, &s, SK_INK, 0);
+    s.stroke_width = ic->lw * 1.4f;
+    sk_rough_polyline(ic->c, p, 5, &s);
+}
+
+static void speaker(ictx *ic)
+{
+    float body[12] = { 5, 18, 13, 18, 24, 8, 24, 40, 13, 30, 5, 30 };
+    i_poly(ic, body, 6, SK_INK, SK_PINK);
+}
+
+static void ic_sound(ictx *ic)
+{
+    speaker(ic);
+    i_arc(ic, 26, 24, 14, -0.9f, 0.9f, SK_INK, 1.3f);
+    i_arc(ic, 26, 24, 28, -0.9f, 0.9f, SK_INK, 1.3f);
+}
+
+static void ic_mute(ictx *ic)
+{
+    speaker(ic);
+    i_line_w(ic, 31, 18, 43, 30, SK_RED, 1.6f);
+    i_line_w(ic, 43, 18, 31, 30, SK_RED, 1.6f);
+}
+
 typedef void (*icon_fn)(ictx *);
 static const icon_fn icon_table[SK_ICON_COUNT] = {
     [SK_ICON_TERMINAL] = ic_terminal,     [SK_ICON_FOLDER] = ic_folder,
@@ -652,6 +716,9 @@ static const icon_fn icon_table[SK_ICON_COUNT] = {
     [SK_ICON_SKETCH_LOGO] = ic_logo,      [SK_ICON_BOOK] = ic_book,
     [SK_ICON_REFRESH] = ic_refresh,       [SK_ICON_SEARCH] = ic_search,
     [SK_ICON_MUSIC] = ic_music,           [SK_ICON_AI] = ic_ai,
+    [SK_ICON_CALC] = ic_calc,             [SK_ICON_MINE] = ic_mine,
+    [SK_ICON_2048] = ic_2048,             [SK_ICON_SOUND] = ic_sound,
+    [SK_ICON_MUTE] = ic_mute,
 };
 
 void sk_draw_icon(sk_canvas *c, int icon, int x, int y, int size, uint32_t seed)
@@ -700,6 +767,8 @@ int sk_icon_from_name(const char *name)
         { "memory", SK_ICON_MEMORY }, { "process", SK_ICON_PROCESS }, { "logo", SK_ICON_SKETCH_LOGO },
         { "book", SK_ICON_BOOK }, { "refresh", SK_ICON_REFRESH }, { "search", SK_ICON_SEARCH },
         { "music", SK_ICON_MUSIC }, { "ai", SK_ICON_AI },
+        { "calc", SK_ICON_CALC }, { "mine", SK_ICON_MINE }, { "2048", SK_ICON_2048 },
+        { "volume", SK_ICON_SOUND }, { "mute", SK_ICON_MUTE },
         /* 常见的别名 */
         { "new_folder", SK_ICON_NEW_FOLDER }, { "sketch", SK_ICON_SKETCH_LOGO },
         { "sketchos", SK_ICON_SKETCH_LOGO }, { "document", SK_ICON_TEXT }, { "picture", SK_ICON_IMAGE },

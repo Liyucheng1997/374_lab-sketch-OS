@@ -4,6 +4,8 @@
 #include "skai.h"
 
 #include <errno.h>
+#include <poll.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -167,4 +169,40 @@ const char *skai_split(char *line, char **arg)
     }
     skai_unescape(*arg);
     return line;
+}
+
+int skai_export(const char *path, char *err, size_t n)
+{
+    int fd = skai_connect();
+    if (fd < 0) {
+        snprintf(err, n, "连不上 AI 服务（skaid 没有运行）");
+        return -1;
+    }
+    skai_reader rd = { 0 };
+    int r = -2;
+    if (skai_send(fd, "EXPORT", path) != 0)
+        r = -1;
+    snprintf(err, n, "没有收到回应");
+    while (r == -2) {
+        struct pollfd p = { fd, POLLIN, 0 };
+        if (poll(&p, 1, 60000) <= 0 || skai_reader_fill(&rd, fd) <= 0) {      /* 大文件要在串口上走一会儿 */
+            r = -1;
+            break;
+        }
+        char *line;
+        while (r == -2 && (line = skai_reader_next(&rd))) {
+            char *arg;
+            const char *cmd = skai_split(line, &arg);
+            if (!strcmp(cmd, "DONE")) {
+                r = 0;
+            } else if (!strcmp(cmd, "ERROR")) {
+                snprintf(err, n, "%s", arg);
+                r = -1;
+            }
+            free(line);
+        }
+    }
+    skai_reader_free(&rd);
+    close(fd);
+    return r;
 }

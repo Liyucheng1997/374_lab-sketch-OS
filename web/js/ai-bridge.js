@@ -42,6 +42,7 @@
         return /^claude-(opus-5|fable-5-1|sonnet-5-5|mythos-5-1)/.test(model || "");
     }
 
+    const unesc = (s) => String(s).replace(/\\(.)/g, (_, c) => (c === "n" ? "\n" : c === "r" ? "\r" : c));
     const esc = (s) => String(s).replace(/\\/g, "\\\\").replace(/\r/g, "\\r").replace(/\n/g, "\\n");
 
     class SketchAIBridge {
@@ -50,6 +51,7 @@
          *   send(bytes: Uint8Array)   把字节写进虚拟机的串口
          *   config(): object          当前设置（字段见 DEFAULTS）
          *   fetch                     可选：替换 fetch（测试用）
+         *   onFile(name, bytes)       可选：虚拟机请浏览器下载一个文件
          *   onActivity(ev)            可选：状态变化（给网页显示用），ev.type 是 hello/request/done/error/cancel
          */
         constructor(o) {
@@ -69,7 +71,10 @@
             }
             this.active = new Map();
             this.line = [];
-            this.body = null;           // 正在接收的请求体 { id, need, bytes: [], got }
+            this.body = null;           // 正在接收的请求体 { id, need, bytes: [], got }；下载文件时是 { file, … }
+            const up = this.upload;
+            this.upload = null;         // 正在送进虚拟机的文件
+            if (up) up.fail(new Error("虚拟机重启了"));
             this.hello = false;
         }
 
@@ -107,7 +112,11 @@
                     r.bytes[r.got++] = b;
                     if (r.got === r.need) {
                         this.body = null;
-                        this.startRequest(r.id, r.bytes);
+                        if (r.file !== undefined) {
+                            if (this.o.onFile) this.o.onFile(r.file, r.bytes);
+                        } else {
+                            this.startRequest(r.id, r.bytes);
+                        }
                     }
                 }
                 return;
@@ -136,6 +145,20 @@
                     this.body = null;
                     this.startRequest(Number(m[1]), new Uint8Array(0));
                 }
+            } else if ((m = /^SAVE (\d+) (.*)$/.exec(line))) {
+                const need = Number(m[1]);
+                if (need > 64 * 1024 * 1024) return;
+                if (need) this.body = { file: unesc(m[2]), need, got: 0, bytes: new Uint8Array(need) };
+                else if (this.o.onFile) this.o.onFile(unesc(m[2]), new Uint8Array(0));
+            } else if ((m = /^(ACK|GOT|NAK) (\d+) ?(.*)$/.exec(line))) {
+                const up = this.upload;
+                if (!up || up.id !== Number(m[2])) return;
+                if (m[1] === "ACK") up.next(Number(m[3]));
+                else {
+                    this.upload = null;
+                    if (m[1] === "GOT") up.done(unesc(m[3]));
+                    else up.fail(new Error(unesc(m[3])));
+                }
             } else if ((m = /^CANCEL (\d+)$/.exec(line))) {
                 const r = this.active.get(Number(m[1]));
                 if (r) {
@@ -145,6 +168,39 @@
                     this.emit({ type: "cancel", id: Number(m[1]) });
                 }
             }
+        }
+
+        /** 把一个文件送进虚拟机的 /root/下载（协议见 userspace/ai/files.c）。一次只能送一个；
+         *  返回保存到的路径。送一段、等确认、再送下一段：v86 的串口输入队列只有 4 KB，灌多了会丢 */
+        sendFile(name, bytes, last, onProgress) {
+            if (!this.hello) return Promise.reject(new Error("SketchOS 还没有准备好"));
+            if (this.upload) return Promise.reject(new Error("正在传另一个文件"));
+            const PIECE = 2400;
+            const id = this.uploadId = (this.uploadId || 0) + 1;
+            return new Promise((done, fail) => {
+                let timer = 0;
+                const watch = () => {
+                    clearTimeout(timer);
+                    timer = setTimeout(() => {
+                        if (this.upload && this.upload.id === id) this.upload = null;
+                        fail(new Error("虚拟机 20 秒没有回应"));
+                    }, 20000);
+                };
+                this.upload = {
+                    id,
+                    done: (path) => { clearTimeout(timer); done(path); },
+                    fail: (e) => { clearTimeout(timer); fail(e); },
+                    next: (got) => {
+                        watch();
+                        if (onProgress) onProgress(got, bytes.length);
+                        if (got >= bytes.length) return this.write(`FIN ${id} ${last ? 1 : 0}\n`);
+                        const p = bytes.subarray(got, got + PIECE);
+                        this.write(`DATA ${id} ${btoa(String.fromCharCode.apply(null, p))}\n`);
+                    },
+                };
+                watch();
+                this.write(`PUT ${id} ${bytes.length} ${esc(name)}\n`);
+            });
         }
 
         fail(id, msg) {

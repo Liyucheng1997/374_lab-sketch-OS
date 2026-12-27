@@ -136,6 +136,8 @@ void con_box(const char *title_zh, const char *const *zh, const char *title_en, 
 
 int  mount_early(void);                  /* 返回失败的挂载个数（错误已记录） */
 void mount_early_report(void);           /* 日志系统就绪后，补报挂载阶段的问题 */
+void disk_setup(void);                  /* disk.c：把 /root 放到硬盘上（没有硬盘就算了） */
+void disk_teardown(void);
 void mount_teardown(void);               /* 关机前尽力卸载 tmpfs */
 
 /* ---------------- 系统设置（system.c） ---------------- */

@@ -69,7 +69,7 @@ static void label_draw(sk_widget *w, sk_canvas *c)
     label_priv *p = w->priv;
     if (!w->text || !*w->text)
         return;
-    sk_draw_text_in_rect(c, sk_widget_get_font(w), w->r, w->text, sk_widget_ink(w, p->color), p->align);
+    sk_draw_text_in_rect(c, sk_widget_get_font(w), w->r, w->text, sk_widget_ink(w, sk_theme_adapt(p->color)), p->align);
 }
 
 static void free_priv(sk_widget *w)

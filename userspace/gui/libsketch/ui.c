@@ -702,6 +702,11 @@ static int ui_on_event(sk_window *win, const sk_event *e, void *user)
     case SK_EVENT_CLIPBOARD:
         r = ui_clipboard(ui, e);
         break;
+    case SK_EVENT_THEME:
+        call_handler(ui, e);               /* 应用先丢掉自己缓存的画面 */
+        sk_ui_invalidate_all(ui);
+        r = 1;
+        break;
     default:
         r = call_handler(ui, e);
         break;

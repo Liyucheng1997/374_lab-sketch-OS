@@ -18,7 +18,7 @@
 CC      ?= sk-cc
 HOSTCC  ?= gcc
 BUILD   ?= ../build/userspace
-VERSION ?= 1.1
+VERSION ?= 1.2
 
 WARN    := -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare -Wno-missing-field-initializers
 CFLAGS  ?= -O2

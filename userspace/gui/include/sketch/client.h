@@ -36,6 +36,8 @@ typedef enum {
                                canvas 内容是未定义的，应用必须整窗重画 */
     SK_EVENT_CLOSE,         /* 用户请求关闭；默认处理（handler 返回 0）= 销毁窗口 */
     SK_EVENT_CLIPBOARD,     /* 剪贴板内容到达：e->text / e->text_len */
+    SK_EVENT_THEME,         /* 主题变了，调色板已经换好：丢掉画好的缓存、整窗重画（ui.h 会自动重画控件） */
+    SK_EVENT_SETTING,       /* 某项系统设置变了：e->setting.key / value */
 } sk_event_type;
 
 typedef struct {
@@ -48,6 +50,7 @@ typedef struct {
         int focused;
         struct { int w, h; } size;
         struct { const char *text; int text_len; } clip;
+        struct { const char *key, *value; } setting;
     };
 } sk_event;
 
@@ -89,6 +92,8 @@ void sk_clipboard_set(sk_app *app, const char *text, int len);
 void sk_clipboard_request(sk_app *app, sk_window *w);   /* 结果作为 SK_EVENT_CLIPBOARD 送给 w */
 /* 请服务器启动另一个应用（apps.conf 中的 id），arg 可为 NULL */
 void sk_app_launch(sk_app *app, const char *app_id, const char *arg);
+/* 请服务器修改一项系统设置（键和值见 common/sksettings.h）；生效后所有应用收到 SK_EVENT_SETTING / THEME */
+void sk_app_set_setting(sk_app *app, const char *key, const char *value);
 
 /* ---------- 窗口 ---------- */
 /* 同步创建窗口（等待服务器确认）。accent=0 用默认蓝色。失败返回 NULL */

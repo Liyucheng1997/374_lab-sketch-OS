@@ -51,6 +51,7 @@ enum sk_msg_type {
     SK_REQ_SET_CLIPBOARD,      /* sk_req_clipboard */
     SK_REQ_GET_CLIPBOARD,      /* 无负载，服务器回 SK_EV_CLIPBOARD */
     SK_REQ_LAUNCH,             /* sk_req_launch：让服务器启动一个应用（像桌面双击） */
+    SK_REQ_SET_SETTING,        /* sk_msg_setting：改一项系统设置（键见 sksettings.h） */
 
     /* ---- 服务器 → 客户端 ---- */
     SK_EV_WELCOME = 100,       /* sk_ev_welcome */
@@ -62,6 +63,7 @@ enum sk_msg_type {
     SK_EV_CLOSE,               /* sk_ev_window：用户点了关闭按钮 / Alt+F4 */
     SK_EV_CLIPBOARD,           /* sk_ev_clipboard */
     SK_EV_ERROR,               /* sk_ev_error */
+    SK_EV_SETTING,             /* sk_msg_setting：某项设置变了（广播给所有客户端） */
 };
 
 typedef struct {
@@ -133,6 +135,9 @@ enum sk_cursor_id {
     SK_CURSOR_MOVE,        /* 四向箭头 */
     SK_CURSOR_RESIZE,      /* 斜向双箭头（右下角缩放） */
     SK_CURSOR_WAIT,        /* 沙漏 */
+    SK_CURSOR_RESIZE_NE,   /* 斜向双箭头（右上角、左下角） */
+    SK_CURSOR_RESIZE_H,    /* 左右双箭头 */
+    SK_CURSOR_RESIZE_V,    /* 上下双箭头 */
     SK_CURSOR_COUNT
 };
 
@@ -154,11 +159,19 @@ typedef struct {
     char     arg[256];                 /* 传给应用的一个参数（例如文件路径），可为空 */
 } sk_req_launch;
 
+/* 请求和事件共用。键 "theme" 作为事件时，值是正在生效的主题 "paper"/"board"（"auto" 已由服务器换算） */
+typedef struct {
+    sk_msg_header hdr;
+    char     key[32];
+    char     value[64];
+} sk_msg_setting;
+
 /* ---------- 事件 ---------- */
 typedef struct {
     sk_msg_header hdr;
     uint32_t version;
     int32_t  screen_w, screen_h;
+    uint32_t theme;              /* 当前主题 enum sk_theme_id（较早的服务器不发这个字段） */
 } sk_ev_welcome;
 
 typedef struct {

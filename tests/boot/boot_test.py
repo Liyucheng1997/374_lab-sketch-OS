@@ -341,8 +341,8 @@ def sc_cli(ctx):
     R.check(code == 1 and "不是 1 号进程" in err, "不带参数运行：提示不是 1 号进程，退出码 1", err)
 
     code, out, err = sinit_run("--check", os.path.join(ROOT, "rootfs", "etc", "sketch", "services.conf"))
-    R.check(code == 0 and "3 个服务，0 处错误" in out, "--check 正式的 services.conf：3 个服务 0 错误", out + err)
-    for name in ("serial", "desktop", "console"):
+    R.check(code == 0 and "4 个服务，0 处错误" in out, "--check 正式的 services.conf：4 个服务 0 错误", out + err)
+    for name in ("serial", "desktop", "console", "ai"):
         R.check(re.search(r"^\s+%s\s" % name, out, re.M), "--check 列出服务 " + name)
     R.check(re.search(r"desktop\s+respawn\s+/dev/tty1\s+cond=gui log=/var/log/sketchd.log\s+/bin/sketchd", out),
             "--check 正确解析 desktop 的选项", out)
@@ -634,7 +634,7 @@ def sc_halt(ctx):
     try:
         boot_to_prompt(vm)
         o = vm.run_serial("sinit --version")
-        R.check(re.search(r"sinit \(SketchOS\) 0\.1", o), "系统里可以运行 sinit --version", o)
+        R.check(re.search(r"sinit \(SketchOS\) [0-9.]+", o), "系统里可以运行 sinit --version", o)
         mark = len(vm.serial_output())
         vm.serial_write("sinit halt\n")
         try:

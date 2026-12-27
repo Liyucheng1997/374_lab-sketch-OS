@@ -18,6 +18,7 @@ import os
 import re
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -69,7 +70,9 @@ def corner(x, y, w, h):
 
 
 START_BTN = (56, 746)      # taskbar.c：开始按钮 (8, 730, 96, 32)
-CLOCK = (984, 746)         # 时钟 (952, 730, 64, 32)
+CLOCK = (976, 746)         # 时钟 (944, 730, 64, 32)
+VOLUME = (924, 746)        # 喇叭 (908, 730, 32, 32)
+PEEK = (1018, 746)         # 最右边 12px 宽的“显示桌面”
 
 
 def task_button(i):
@@ -77,13 +80,12 @@ def task_button(i):
 
 
 def start_item(i, napps=7):
-    """menu.c：开始菜单高 = 70 + 应用数*36 + 14(分隔线) + 2*36 + 16 + 6，底边在开始按钮上方 10px"""
-    h = 70 + napps * 36 + 14 + 2 * 36 + 16 + 6
-    top = 730 - 10 - h
-    y = 70
-    for k in range(i):
-        y += 36 if k != napps else 14
-    return 6 + 120, top + y + 18
+    """menu.c：开始菜单高 = 104 + 应用数*33 + 14(分隔线) + 38(关机那一行) + 12 + 6，底边在开始按钮上方 10px。
+    i < napps 是应用；napps = 重新启动，napps + 1 = 关机（在最下面一行，左右各一半）"""
+    top = 730 - 10 - (104 + napps * 33 + 14 + 38 + 12 + 6)
+    if i < napps:
+        return 6 + 120, top + 104 + i * 33 + 16
+    return 6 + (90 if i == napps else 210), top + 104 + napps * 33 + 14 + 19
 
 
 CONFIRM_OK = (504, 403)      # menu.c：确认框 (332,276,360,172)，按钮 (118,108,108,38) / (238,108,96,38)
@@ -369,7 +371,8 @@ def test_main(runner):
         time.sleep(0.6)
         vm.click(CLOCK[0], CLOCK[1])
         time.sleep(0.3)
-        s.shot("21-clock-toast")
+        s.shot("21-calendar")
+        vm.key("esc")
 
         # --- PrintScreen ---
         s.mark()
@@ -497,7 +500,7 @@ def test_main(runner):
         s.mark()
         vm.click(*START_BTN)
         time.sleep(0.4)
-        vm.click(*start_item(9))     # 7 个应用 + 分隔线 + 重新启动 + 关机 → 第 9 项（分隔线占一个序号）
+        vm.click(*start_item(8))     # 7 个应用（0..6）+ 重新启动（7）+ 关机（8）
         time.sleep(0.6)
         s.shot("27-confirm-poweroff")
         vm.click(*CONFIRM_CANCEL)
@@ -505,14 +508,14 @@ def test_main(runner):
         s.absent("取消不会关机", r"testinit: got signal 12")
         vm.click(*START_BTN)
         time.sleep(0.4)
-        vm.click(*start_item(9))
+        vm.click(*start_item(8))
         time.sleep(0.5)
         vm.click(*CONFIRM_OK)
         s.expect("确认关机 → kill(1, SIGUSR2)", r"testinit: got signal 12 from pid \d+: poweroff request")
         time.sleep(0.3)
         vm.click(*START_BTN)
         time.sleep(0.4)
-        vm.click(*start_item(8))
+        vm.click(*start_item(7))
         time.sleep(0.5)
         s.shot("28-confirm-reboot")
         vm.key("ret")
@@ -559,7 +562,8 @@ def test_fbdev(runner):
         s.shot("01-fbdev-desktop")
         s.mark()
         vm.key("alt-f4")
-        s.expect("fbdev 下键盘正常", r"skdtest\[about\]: close win=\d+")
+        # 两个程序同时启动，谁的窗口在最上面不一定：关掉的是哪个都行
+        s.expect("fbdev 下键盘正常", r"skdtest\[(t1|about)\]: close win=\d+")
         vm.key("ctrl-alt-backspace")
         s.expect("fbdev 退出", r"testinit: sketchd exited \(status 0\)")
         time.sleep(0.8)
@@ -599,6 +603,125 @@ def test_mode(runner):
         vm.stop()
 
 
+def test_shell(runner):
+    """贴边分屏、八个方向缩放、显示桌面、开始菜单搜索、主题与音量设置"""
+    vm, s = boot(runner, "shell", "sketch.nosplash")
+    try:
+        if not s.expect("ready", r"sketchd: ready", 60):
+            return
+        s.mark()
+        vm.double_click(*icon_center(1))
+        ids = s.created("t1", 2)
+        if len(ids) < 2:
+            return
+        w1, w2 = ids
+        x2, y2 = cascade(1, 390, 240)
+        cfg = lambda w, size: r"skdtest\[t1\]: configure win=%d %s\r?$" % (w, size)
+
+        def drag_to(x, y, tx, ty, name=None):
+            vm.mouse_move(x, y)
+            vm.mouse_button("left", True)
+            for i in range(1, 7):
+                vm.mouse_move(x + (tx - x) * i // 6, y + (ty - y) * i // 6)
+                time.sleep(0.03)
+            time.sleep(0.2)
+            if name:
+                s.shot(name)
+            vm.mouse_button("left", False)
+            time.sleep(0.5)
+
+        # 工作区 1024x724：左半屏内容 = 512-12 宽、724-34-6 高
+        s.mark()
+        drag_to(x2 + 60, y2 - 17, 0, 300, "01-snap-preview")
+        s.expect("拖到左边缘 → 左半屏", "(?m)" + cfg(w2, "500x684"))
+        s.mark()
+        drag_to(100, 17, 400, 300)
+        s.expect("把贴边的窗口拖出来 → 恢复原来的大小", "(?m)" + cfg(w2, "390x240"))
+        s.mark()
+        vm.key("ctrl-alt-right")
+        s.expect("Ctrl+Alt+→ → 右半屏", "(?m)" + cfg(w2, "500x684"))
+        time.sleep(0.4)
+        s.mark()
+        vm.key("ctrl-alt-up")
+        s.expect("再按 ↑ → 右上角四分之一", "(?m)" + cfg(w2, "500x322"))
+        time.sleep(0.4)
+        s.shot("02-quarter")
+        s.mark()
+        vm.key("ctrl-alt-down")
+        s.expect("↓ → 还原", "(?m)" + cfg(w2, "390x240"))
+        time.sleep(0.4)
+        s.mark()
+        drag_to(560, 400, 560, 400)                  # 点一下，确认位置
+        s.mark()
+        vm.key("ctrl-alt-up")
+        s.expect("↑ → 最大化", "(?m)" + cfg(w2, "1012x684"))
+        time.sleep(0.4)
+        vm.key("ctrl-alt-down")
+        time.sleep(0.5)
+
+        # 从左边、上边缩放：对面的边不动
+        s.mark()
+        vm.click(*task_button(0))
+        s.expect("切到第一个窗口", r"focus win=%d on=1" % w1)
+        time.sleep(0.4)
+        x1, y1 = cascade(0, 420, 260)
+        s.mark()
+        drag_to(x1 - 4, y1 + 100, x1 - 54, y1 + 100, "03-resize-left")
+        s.expect("拖左边框 → 变宽 50", "(?m)" + cfg(w1, "470x260"))
+        s.mark()
+        vm.click(x1 + 300, y1 + 50)
+        s.expect("右边没有移动（内容坐标 +50）", r"mouse win=%d kind=down x=350 y=50 " % w1)
+        s.mark()
+        drag_to(x1 - 50 + 200, y1 - 33, x1 - 50 + 200, y1 - 13)
+        s.expect("拖上边框 → 变矮 20", "(?m)" + cfg(w1, "470x240"))
+        s.mark()
+        vm.click(x1 + 300, y1 + 200)
+        s.expect("下边没有移动（内容坐标 -20）", r"mouse win=%d kind=down x=350 y=180 " % w1)
+
+        # 显示桌面
+        s.mark()
+        vm.click(*PEEK)
+        time.sleep(0.5)
+        s.expect("显示桌面：窗口失去焦点", r"focus win=%d on=0" % w1)
+        s.shot("04-show-desktop")
+        s.mark()
+        vm.click(*PEEK)
+        s.expect("再点一次：窗口都回来，原来的窗口还在最上面", r"focus win=%d on=1" % w1)
+        time.sleep(0.4)
+        s.shot("05-restored")
+
+        # 开始菜单搜索：拼音首字母 + 回车
+        s.mark()
+        vm.key("ctrl-alt-s")
+        time.sleep(0.4)
+        vm.type_text("gybj")
+        time.sleep(0.3)
+        s.shot("06-search")
+        vm.key("ret")
+        s.expect("打 gybj 回车 → 启动“关于本机”", r"sketchd: launch about pid=\d+")
+        s.absent("搜索的字没有漏给窗口", r"skdtest\[t1\]: key .*state=1 cp=[1-9]")
+        time.sleep(0.6)
+        vm.key("alt-f4")
+        time.sleep(0.3)
+
+        # 主题：右键菜单第 3 项；音量面板
+        a = s.shot("07-paper")
+        vm.click(620, 660, "right")
+        time.sleep(0.4)
+        s.shot("08-context")
+        vm.key("down"), vm.key("down"), vm.key("down"), vm.key("ret")
+        time.sleep(0.8)
+        b = s.shot("09-board")
+        s.r.check("[shell] 换成黑板主题后画面变了", open(a, "rb").read() != open(b, "rb").read())
+        vm.click(*VOLUME)
+        time.sleep(0.4)
+        s.shot("10-volume")
+        vm.key("esc")
+        s.absent("sketchd 没有崩溃", r"testinit: sketchd exited", start=0)
+    finally:
+        vm.stop()
+
+
 def test_splash(runner):
     vm, s = boot(runner, "splash", "")
     try:
@@ -616,7 +739,7 @@ def test_splash(runner):
         vm.stop()
 
 
-GROUPS = {"main": test_main, "fbdev": test_fbdev, "fb16": test_fb16, "mode": test_mode, "splash": test_splash}
+GROUPS = {"main": test_main, "fbdev": test_fbdev, "fb16": test_fb16, "mode": test_mode, "splash": test_splash, "shell": test_shell}
 
 
 def main():
@@ -624,15 +747,20 @@ def main():
     ap.add_argument("--initrd", default=os.path.expanduser("~/sketchos-work/agents/sketchd/test.cpio.gz"))
     ap.add_argument("--out", default="/tmp/skd-shots")
     ap.add_argument("--only", default=",".join(GROUPS))
+    ap.add_argument("--jobs", type=int, default=6, help="同时跑几组")
     a = ap.parse_args()
     r = Runner(a.out)
     r.initrd = a.initrd
-    for g in a.only.split(","):
+    def run(g):
         print("\n######## %s ########" % g, flush=True)
         try:
             GROUPS[g](r)
         except Exception as e:  # noqa: BLE001
             r.check("[%s] 测试组异常" % g, False, repr(e))
+
+    # 每组各开一台虚拟机，互不相干：同时跑（输出会交错，每行都带着组名）
+    with ThreadPoolExecutor(a.jobs) as ex:
+        list(ex.map(run, a.only.split(",")))
     sys.exit(0 if r.summary() else 1)
 
 
